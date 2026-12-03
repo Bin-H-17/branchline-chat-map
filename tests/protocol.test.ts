@@ -1,0 +1,229 @@
+import { request } from "node:http";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Store } from "../server/store";
+import { previewApp } from "../server/preview";
+import { freshNode } from "../shared/model";
+
+mkdirSync(".tmp/tests", { recursive: true });
+test("MCP native panel metadata, resource, UI tools and validation work over real stdio", async () => {
+  const client = new Client({ name: "branchline-test", version: "1.0.0" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [resolve("dist/server.cjs")],
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          (e): e is [string, string] => e[1] !== undefined,
+        ),
+      ),
+      BRANCHLINE_DATA_DIR: mkdtempSync(resolve(".tmp/tests/mcp-")),
+    },
+    stderr: "pipe",
+  });
+  await client.connect(transport);
+  try {
+    const listed = await client.listTools();
+    const open = listed.tools.find((t) => t.name === "branchline_open")!;
+    assert.deepEqual((open._meta?.["openai/ui"] as any).entrypoints, [
+      { type: "thread" },
+      { type: "global" },
+    ]);
+    const ui = listed.tools.find((t) => t.name === "branchline_ui")!;
+    assert.deepEqual((ui._meta?.ui as any).visibility, ["app"]);
+    const resource = await client.readResource({
+      uri: "ui://branchline/map.html",
+    });
+    assert.equal(resource.contents[0].mimeType, "text/html;profile=mcp-app");
+    assert((resource.contents[0] as any).text.includes("Branchline"));
+    const created = await client.callTool({
+      name: "branchline_ui",
+      arguments: { command: { action: "create", title: "MCP test" } },
+    });
+    const board = ((created._meta as any).branchline as any).board;
+    const privateNode = freshNode("excluded", "EXCLUDED_CONTENT_SENTINEL");
+    privateNode.included = false;
+    privateNode.attachment = {
+      mime: "text/plain",
+      base64: Buffer.from("PRIVATE_ATTACHMENT_SENTINEL").toString("base64"),
+    };
+    const edited = await client.callTool({
+      name: "branchline_ui",
+      arguments: {
+        command: {
+          action: "mutate",
+          id: board.id,
+          revision: board.revision,
+          operation: { type: "add", node: privateNode },
+        },
+      },
+    });
+    assert(
+      !JSON.stringify({
+        content: edited.content,
+        structuredContent: edited.structuredContent,
+      }).includes("EXCLUDED_CONTENT_SENTINEL"),
+    );
+    const opened = await client.callTool({
+      name: "branchline_open",
+      arguments: { boardId: board.id },
+    });
+    assert.equal(((opened._meta as any).branchline as any).board.id, board.id);
+    const modelVisible = JSON.stringify({
+      content: opened.content,
+      structuredContent: opened.structuredContent,
+    });
+    assert(!modelVisible.includes("EXCLUDED_CONTENT_SENTINEL"));
+    assert(!modelVisible.includes(privateNode.attachment.base64));
+    assert(JSON.stringify(opened._meta).includes("EXCLUDED_CONTENT_SENTINEL"));
+    const enabledContext = await client.callTool({
+      name: "branchline_context",
+      arguments: { boardId: board.id },
+    });
+    assert(
+      Array.isArray(JSON.parse((enabledContext.content as any)[0].text).nodes),
+    );
+    const readFile = () => client.callTool({
+      name: "branchline_attachment",
+      arguments: { boardId: board.id, nodeId: privateNode.id },
+    });
+    let revision = (edited._meta as any).branchline.board.revision;
+    const mutate = async (operation: Record<string, unknown>) => {
+      const result = await client.callTool({
+        name: "branchline_ui",
+        arguments: { command: { action: "mutate", id: board.id, revision, operation } },
+      });
+      assert(!result.isError);
+      revision = (result._meta as any).branchline.board.revision;
+    };
+    const expectOutsideSelection = async () => {
+      const result = await readFile();
+      assert.equal(result.isError, true);
+      assert.match((result.content as any)[0].text, /当前上下文/);
+    };
+    await expectOutsideSelection();
+    await mutate({ type: "edit", id: privateNode.id, patch: { included: true } });
+    assert.equal(((await readFile()).content as any)[0].type, "resource");
+    await mutate({ type: "add", node: freshNode("another-topic", "Another topic") });
+    await mutate({ type: "focus", id: "another-topic" });
+    await expectOutsideSelection();
+    await client.callTool({
+      name: "branchline_ui",
+      arguments: {
+        command: {
+          action: "mutate",
+          id: board.id,
+          revision,
+          operation: { type: "context", enabled: false },
+        },
+      },
+    });
+    const disabledContext = await client.callTool({
+      name: "branchline_context",
+      arguments: { boardId: board.id },
+    });
+    assert(JSON.stringify(disabledContext.content).includes("switched off"));
+    assert(!JSON.stringify(disabledContext.content).includes(board.id));
+    const disabledAttachment = await client.callTool({
+      name: "branchline_attachment",
+      arguments: { boardId: board.id, nodeId: privateNode.id },
+    });
+    assert(JSON.stringify(disabledAttachment.content).includes("switched off"));
+    assert(
+      !JSON.stringify(disabledAttachment.content).includes(
+        "PRIVATE_ATTACHMENT_SENTINEL",
+      ),
+    );
+    const invalid = await client.callTool({
+      name: "branchline_ui",
+      arguments: { command: { action: "get", id: "../../private" } },
+    });
+    assert.equal(invalid.isError, true);
+    const error = await client.callTool({
+      name: "branchline_ui",
+      arguments: { command: { action: "shell", command: "whoami" } },
+    });
+    assert(error.isError);
+  } finally {
+    await client.close();
+    await transport.close();
+  }
+});
+test("preview rejects CSRF, DNS rebinding, missing token, invalid JSON; serves no private files", async () => {
+  const store = new Store(mkdtempSync(resolve(".tmp/tests/http-")));
+  const server = previewApp(
+    store,
+    readFileSync("dist/ui.html", "utf8"),
+    "test-token",
+  ).listen(0, "127.0.0.1");
+  await new Promise<void>((r) => server.on("listening", r));
+  const port = (server.address() as any).port,
+    url = `http://127.0.0.1:${port}`;
+  try {
+    let r = await fetch(url);
+    assert.equal(r.status, 200);
+    assert(
+      r.headers
+        .get("content-security-policy")
+        ?.includes("frame-ancestors 'none'"),
+    );
+    r = await fetch(url + "/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(r.status, 403);
+    r = await fetch(url + "/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Branchline-Token": "test-token",
+        Origin: "https://evil.example",
+      },
+      body: "{}",
+    });
+    assert.equal(r.status, 403);
+    const rebinding = await new Promise<number | undefined>(
+      (resolveResponse) => {
+        const req = request(
+          url,
+          { headers: { Host: "evil.example" } },
+          (response) => {
+            response.resume();
+            resolveResponse(response.statusCode);
+          },
+        );
+        req.end();
+      },
+    );
+    assert.equal(rebinding, 403);
+    r = await fetch(url + "/.env");
+    assert.equal(r.status, 404);
+    r = await fetch(url + "/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Branchline-Token": "test-token",
+      },
+      body: "{",
+    });
+    assert.equal(r.status, 400);
+    r = await fetch(url + "/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Branchline-Token": "test-token",
+      },
+      body: JSON.stringify({ action: "create", title: "hello" }),
+    });
+    assert.equal(r.status, 200);
+    assert((await r.json()).board.id);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+    store.close();
+  }
+});

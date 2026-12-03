@@ -1,0 +1,46 @@
+# 枝序 · 会话图谱
+
+[English](README.md)
+
+枝序在 Codex 聊天旁显示一张可编辑的图。每轮问答成为一个节点，你可以连上资料、修改结论，选择下一轮让 Codex 读哪一段讨论。
+
+![Solarized Light 配色下的示例图，五个话题连接到设计笔记和参考网页](artifacts/screenshots/solarized-light.png)
+
+## 第一次使用
+
+1. 安装 Node.js 22.13 或更高版本，使用支持插件面板与钩子的 Codex 桌面版。当前桌面集成已在 Windows 验证。
+2. 从[发布页](https://github.com/Bin-H-17/branchline-chat-map/releases/tag/v0.1.1)下载 `branchline-0.1.1-plugin.zip`，解压到固定目录。在目录里运行 `node Install.mjs`，Windows 也可以双击 `Install.cmd`。
+3. 在 Codex 的「设置 → Hooks」里审阅并信任枝序的三个钩子，即可启用自动记录。CLI 也可输入 `/hooks`。三个钩子分别记录提问、保存最终答复、标记中断。重新打开 Codex 加载插件。
+4. 在一段聊天里说「把当前聊天同步到枝序并打开」。点击节点能看到原始问答，继续提问会长出新节点。
+
+可以先加一条采购预算，打开「下一轮带入图谱」，然后问 Codex 预算是多少。修改节点里的金额再问一次，就能看到编辑对下一轮的影响。
+
+## 整理讨论
+
+拖动节点可以调整布局。用实线连接相关讨论，用引用线挂上链接或文件。关注一个话题后，下一轮会带入它的上游讨论和直接引用的资料。在上下文预览里可以查看选中的内容和被截短的节选。Agent 可以在收尾时归纳本轮讨论；你亲自编辑过的摘要会保留。
+
+每段聊天单独保存图谱和回传开关。关闭「下一轮带入图谱」后，枝序继续记录公开问答和摘要。聊天里已有的内容仍在历史中。要停止采集，可在 Codex 停用钩子。检查点可以还原图谱结构，导出的 JSON 包含问答和附件。
+
+## 数据与升级
+
+图谱保存在本地 SQLite 数据库中。安装目录下的 `plugins/branchline/runtime.local.json` 记录数据位置。迁移前请备份数据目录。在原插件源目录解压新版并重新运行安装器，即可沿用原数据。如果更换插件源目录，先运行 `codex plugin marketplace remove branchline-local` 解除旧登记，再在新位置运行 `node Install.mjs --data "<原数据目录>"`。
+
+卸载命令为 `codex plugin remove branchline@branchline-local`。卸载后数据目录仍保留。[数据处理与安全说明](SECURITY.md)
+
+## 从源码构建
+
+```sh
+npm ci
+npm run build
+npm test
+npm run package
+npm run audit:release
+```
+
+源码包和插件包写入 `release/`。本地预览时，将 `BRANCHLINE_DATA_DIR` 设为单独的空目录，运行 `npm start`，然后访问 `http://127.0.0.1:4318`。保留预览进程，在另一个终端运行 `npm run test:e2e` 可验证浏览器交互。需要指定 Chromium 程序时，设置 `BRANCHLINE_BROWSER`。
+
+[设计与数据流](docs/NATIVE_DESIGN.md) · [验收记录](docs/ACCEPTANCE.md) · [组件与设计参考](CREDITS.md)
+
+## 许可证
+
+枝序代码使用 [MIT 许可证](LICENSE)。随包分发的库、图标、字体和配色保留各自的[许可与署名](THIRD_PARTY_NOTICES.txt)。

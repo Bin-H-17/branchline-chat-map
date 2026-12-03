@@ -1,0 +1,9 @@
+node_modules
+dist
+release
+.cache
+.tmp
+docs/research
+artifacts
+test-results
+package-lock.json

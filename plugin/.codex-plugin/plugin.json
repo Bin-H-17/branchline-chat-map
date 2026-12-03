@@ -1,0 +1,19 @@
+{
+  "name": "branchline",
+  "version": "0.1.1",
+  "description": "Map Codex chats and choose the context for the next turn.",
+  "author": { "name": "H.Bin" },
+  "license": "MIT",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Branchline · 枝序",
+    "shortDescription": "把每轮问答连成图，选择下一轮发给 Codex 的上下文。",
+    "longDescription": "在聊天旁整理问答、链接和文件。编辑节点结论，选择相关话题，预览下一轮发给 Codex 的内容。图谱与检查点保存在本机。",
+    "developerName": "H.Bin",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "brandColor": "#2D7760",
+    "defaultPrompt": ["打开当前聊天的枝序图谱"]
+  }
+}

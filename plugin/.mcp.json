@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "branchline": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/server.cjs"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

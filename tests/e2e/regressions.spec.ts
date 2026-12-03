@@ -1,0 +1,500 @@
+import { test, expect, type Page } from "@playwright/test";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { resolve } from "node:path";
+import { Store } from "../../server/store";
+import { seedDemo } from "../../server/demo";
+import { dispatch } from "../../server/service";
+
+async function mount(page: Page, options: { clearFailure?: boolean } = {}) {
+  const store = new Store(mkdtempSync(resolve(".tmp/tests/ui-regression-")));
+  seedDemo(store);
+  const initial = store.get(String(store.list()[0].id));
+  const other = store.importBoard({ ...initial, title: "另一张图谱" });
+  const delivered: any[] = [];
+  let clearAttempts = 0,
+    failClear = !!options.clearFailure;
+  let releaseGet: (() => void) | undefined,
+    delayGet = false,
+    getStarted = false;
+  let releaseSave: (() => void) | undefined,
+    delaySave = false,
+    saveStarted = false;
+  let delayHistory = false,
+    historyStarted = false;
+  let conflictOperation: string | undefined;
+  const historyReleases: (() => void)[] = [];
+  await page.exposeFunction("hostCall", async (c: any) => {
+    if (c.action === "history" && c.id === initial.id && delayHistory) {
+      historyStarted = true;
+      const result = dispatch(store, c);
+      await new Promise<void>((r) => historyReleases.push(r));
+      return result;
+    }
+    if (c.action === "get" && c.id === other.id && delayGet) {
+      getStarted = true;
+      await new Promise<void>((r) => (releaseGet = r));
+      delayGet = false;
+    }
+    if (c.action === "mutate" && c.operation.type === "edit" && delaySave) {
+      saveStarted = true;
+      await new Promise<void>((r) => (releaseSave = r));
+      delaySave = false;
+    }
+    if (c.action === "mutate" && c.operation.type === conflictOperation) {
+      conflictOperation = undefined;
+      store.mutate(c.id, store.revision(c.id), {
+        type: "rename",
+        title: "外部修订",
+      });
+    }
+    return dispatch(store, c);
+  });
+  await page.exposeFunction("hostBridge", (m: any) => {
+    if (m.method === "ui/update-model-context" && !m.params.content.length) {
+      clearAttempts++;
+      if (failClear) {
+        failClear = false;
+        throw Error("模拟清空失败");
+      }
+    }
+    delivered.push(m);
+    return {};
+  });
+  await page.route("http://widget.test/", (r) =>
+    r.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: readFileSync("dist/ui.html", "utf8"),
+    }),
+  );
+  await page.route("http://host.test/", (r) =>
+    r.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><iframe sandbox="allow-scripts allow-same-origin" style="width:100vw;height:100vh;border:0" src="http://widget.test/"></iframe><script>
+ const initial=${JSON.stringify(initial).replaceAll("<", "\\u003c")};
+ addEventListener('message',async event=>{const m=event.data;if(!m||m.jsonrpc!=='2.0')return;try{let result={};
+ if(m.method==='ui/initialize')result={protocolVersion:'2026-01-26',hostInfo:{name:'Regression test host',version:'1'},hostCapabilities:{serverTools:{},updateModelContext:{text:{}}},hostContext:{theme:'light',displayMode:'fullscreen'}};
+ else if(m.method==='ui/notifications/initialized'){event.source.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{content:[],_meta:{branchline:{board:initial}}}},event.origin);return;}
+ else if(m.method==='tools/call')result={content:[],_meta:{branchline:await window.hostCall(m.params.arguments.command)}};
+ else if(m.method==='ui/update-model-context')result=await window.hostBridge(m);
+ if(m.id!==undefined)event.source.postMessage({jsonrpc:'2.0',id:m.id,result},event.origin);
+ }catch(e){event.source.postMessage({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:e.message}},event.origin);}});
+ </script></body></html>`,
+    }),
+  );
+  await page.goto("http://host.test/");
+  const app = page.frameLocator("iframe");
+  await expect(app.locator('[data-id="demo-0"]')).toBeVisible();
+  return {
+    store,
+    initial,
+    other,
+    app,
+    delivered,
+    hostOpen: (board: typeof initial) =>
+      page.evaluate((board) => {
+        document.querySelector("iframe")!.contentWindow!.postMessage(
+          {
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-result",
+            params: { content: [], _meta: { branchline: { board } } },
+          },
+          "http://widget.test",
+        );
+      }, board),
+    conflictOnce(type: string) {
+      conflictOperation = type;
+    },
+    get clearAttempts() {
+      return clearAttempts;
+    },
+    delayHistory() {
+      delayHistory = true;
+    },
+    historyStarted() {
+      return historyStarted;
+    },
+    releaseHistory() {
+      delayHistory = false;
+      historyReleases.splice(0).forEach((r) => r());
+    },
+    delay() {
+      delayGet = true;
+    },
+    started() {
+      return getStarted;
+    },
+    release() {
+      releaseGet?.();
+    },
+    delaySave() {
+      delaySave = true;
+    },
+    saveStarted() {
+      return saveStarted;
+    },
+    releaseSave() {
+      releaseSave?.();
+    },
+  };
+}
+
+test("failed host context clear stays retryable and prevents stale context crossing maps", async ({
+  page,
+}) => {
+  const h = await mount(page, { clearFailure: true });
+  try {
+    await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+    await h.app
+      .getByRole("button", { name: "附到当前聊天", exact: true })
+      .click();
+    await expect.poll(() => h.delivered.length).toBe(1);
+    await h.app.locator(".board-name").click();
+    await h.app.getByRole("button").filter({ hasText: "另一张图谱" }).click();
+    await expect(h.app.getByRole("alert")).toContainText("模拟清空失败");
+    await expect(h.app.locator(".board-name")).toContainText(h.initial.title);
+    expect(h.clearAttempts).toBe(1);
+    await h.app.getByRole("button").filter({ hasText: "另一张图谱" }).click();
+    await expect(h.app.locator(".board-name")).toContainText("另一张图谱");
+    expect(h.clearAttempts).toBe(2);
+    expect(h.delivered.at(-1).params.content).toEqual([]);
+  } finally {
+    h.store.close();
+  }
+});
+
+for (const conflict of [false, true]) {
+  test(`host navigation clears A and keeps B displayed after a delayed A write (${conflict ? "conflict" : "success"})`, async ({
+    page,
+  }) => {
+    const h = await mount(page);
+    try {
+      await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+      await h.app
+        .getByRole("button", { name: "附到当前聊天", exact: true })
+        .click();
+      await expect.poll(() => h.delivered.length).toBe(1);
+      await h.app.locator('[data-id="demo-0"]').click();
+      h.delaySave();
+      if (conflict) h.conflictOnce("edit");
+      await h.app.getByLabel("颜色 blue").click();
+      await expect.poll(() => h.saveStarted()).toBe(true);
+      await h.hostOpen(h.other);
+      await expect(h.app.locator(".board-name")).toContainText(h.other.title);
+      expect(h.delivered.at(-1).params.content).toEqual([]);
+      h.releaseSave();
+      await h.app.locator('[data-id="demo-0"]').click();
+      await expect(h.app.getByLabel("节点标题", { exact: true })).toBeEnabled();
+      await expect(h.app.locator(".board-name")).toContainText(h.other.title);
+      expect(h.delivered.at(-1).params.content).toEqual([]);
+      const current = h.store.get(h.initial.id);
+      if (conflict) expect(current.title).toBe("外部修订");
+      else expect(current.nodes[0].color).toBe("blue");
+    } finally {
+      h.releaseSave();
+      h.store.close();
+    }
+  });
+}
+
+test("host navigation preserves dirty node text and can retry a rejected context clear", async ({
+  page,
+}) => {
+  const h = await mount(page, { clearFailure: true });
+  try {
+    await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+    await h.app
+      .getByRole("button", { name: "附到当前聊天", exact: true })
+      .click();
+    await expect.poll(() => h.delivered.length).toBe(1);
+    await h.app.locator('[data-id="demo-0"]').click();
+    await h.app.getByLabel("节点摘要", { exact: true }).fill("待保存的结论");
+    await h.hostOpen(h.other);
+    await expect(h.app.getByRole("alert")).toContainText("请先保存或放弃");
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toHaveValue(
+      "待保存的结论",
+    );
+    expect(h.clearAttempts).toBe(0);
+    await h.app.getByRole("button", { name: "放弃", exact: true }).click();
+    await h.hostOpen(h.other);
+    await expect(h.app.getByRole("alert")).toContainText("模拟清空失败");
+    await expect(h.app.locator(".board-name")).toContainText(h.initial.title);
+    await h.hostOpen(h.other);
+    await expect(h.app.locator(".board-name")).toContainText(h.other.title);
+    expect(h.clearAttempts).toBe(2);
+    expect(h.delivered.at(-1).params.content).toEqual([]);
+  } finally {
+    h.store.close();
+  }
+});
+
+for (const operation of ["rename", "group"] as const) {
+  test(`a ${operation} revision conflict preserves the modal draft for retry`, async ({
+    page,
+  }) => {
+    const h = await mount(page);
+    try {
+      if (operation === "rename") {
+        await h.app.getByRole("button", { name: "重命名图谱" }).click();
+      } else {
+        await h.app.locator('[data-id="demo-0"]').click();
+        await h.app
+          .locator('[data-id="demo-1"]')
+          .click({ modifiers: ["Shift"] });
+        await h.app.getByRole("button", { name: "合为话题" }).click();
+      }
+      const dialog = h.app.getByRole("dialog", { name: "编辑内容" });
+      const draft = "修改冲突时保留的标题";
+      await dialog.getByRole("textbox", { name: "名称" }).fill(draft);
+      h.conflictOnce(operation);
+      if (operation === "rename")
+        await dialog.getByRole("textbox", { name: "名称" }).press("Enter");
+      else
+        await dialog.getByRole("button", { name: "保存", exact: true }).click();
+      await expect(h.app.getByRole("alert")).toContainText("已有新变化");
+      await expect(dialog.getByRole("textbox", { name: "名称" })).toHaveValue(
+        draft,
+      );
+      await dialog.getByRole("button", { name: "保存", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const result = h.store.get(h.initial.id);
+      if (operation === "rename") expect(result.title).toBe(draft);
+      else
+        expect(result.nodes.find((n) => n.id === "demo-0")?.title).toBe(draft);
+    } finally {
+      h.store.close();
+    }
+  });
+}
+
+test("map navigation protects existing drafts and locks input while the destination loads", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    await h.app.locator('[data-id="demo-0"]').click();
+    await h.app.getByLabel("节点摘要", { exact: true }).fill("尚未保存的草稿");
+    await h.app.locator(".board-name").click();
+    await h.app.getByRole("button").filter({ hasText: "另一张图谱" }).click();
+    await expect(h.app.getByRole("alert")).toContainText("请先保存或放弃");
+    await h.app.getByRole("button", { name: "关闭选择器" }).click();
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toHaveValue(
+      "尚未保存的草稿",
+    );
+    await h.app.getByRole("button", { name: "放弃", exact: true }).click();
+    h.delay();
+    await h.app.locator(".board-name").click();
+    await h.app.getByRole("button").filter({ hasText: "另一张图谱" }).click();
+    await expect.poll(() => h.started()).toBe(true);
+    await h.app.getByRole("button", { name: "关闭选择器" }).click();
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toBeDisabled();
+    await expect(h.app.getByLabel("节点标题", { exact: true })).toBeDisabled();
+    h.release();
+    await expect(h.app.locator(".board-name")).toContainText("另一张图谱");
+    await h.app.locator('[data-id="demo-0"]').click();
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toBeEnabled();
+  } finally {
+    h.release();
+    h.store.close();
+  }
+});
+
+test("concurrent edit preserves local draft and requires explicit rebase; native deletion works without modal permission", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    await h.app.locator('[data-id="demo-0"]').click();
+    await h.app
+      .getByLabel("节点摘要", { exact: true })
+      .fill("本地尚未保存的结论");
+    h.store.mutate(h.initial.id, h.store.get(h.initial.id).revision, {
+      type: "edit",
+      id: "demo-0",
+      patch: { title: "另一窗口的新标题" },
+    });
+    await expect(h.app.locator('[data-id="demo-0"] strong')).toHaveText(
+      "另一窗口的新标题",
+    );
+    await h.app.getByRole("button", { name: "保存编辑", exact: true }).click();
+    await expect(h.app.getByRole("alert")).toContainText("已有新变化");
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toHaveValue(
+      "本地尚未保存的结论",
+    );
+    await h.app
+      .getByRole("button", { name: "基于最新版重试（保留草稿）", exact: true })
+      .click();
+    await h.app.getByRole("button", { name: "保存编辑", exact: true }).click();
+    await expect
+      .poll(() => h.store.get(h.initial.id).nodes[0].summary)
+      .toBe("本地尚未保存的结论");
+    expect(h.store.get(h.initial.id).nodes[0].title).toBe("另一窗口的新标题");
+    await h.app.getByRole("button", { name: "移除节点", exact: true }).click();
+    await h.app
+      .getByRole("dialog", { name: "确认操作" })
+      .getByRole("button", { name: "确认", exact: true })
+      .click();
+    await expect(h.app.locator('[data-id="demo-0"]')).toHaveCount(0);
+  } finally {
+    h.store.close();
+  }
+});
+
+test("pending save temporarily locks the editor and later edits remain a new draft", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    await h.app.locator('[data-id="demo-0"]').click();
+    await h.app
+      .getByLabel("节点摘要", { exact: true })
+      .fill("保存按钮点击时的结论");
+    h.delaySave();
+    await h.app.getByRole("button", { name: "保存编辑", exact: true }).click();
+    await expect.poll(() => h.saveStarted()).toBe(true);
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toBeDisabled();
+    await expect(h.app.getByLabel("节点标题", { exact: true })).toBeDisabled();
+    await expect(
+      h.app.getByRole("button", { name: "放弃", exact: true }),
+    ).toBeDisabled();
+    h.releaseSave();
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toBeEnabled();
+    await h.app
+      .getByLabel("节点摘要", { exact: true })
+      .fill("保存完成后继续输入的新草稿");
+    await expect(
+      h.app.getByRole("button", { name: "保存编辑", exact: true }),
+    ).toBeVisible();
+    expect(h.store.get(h.initial.id).nodes[0].summary).toBe(
+      "保存按钮点击时的结论",
+    );
+    await expect(h.app.getByLabel("节点摘要", { exact: true })).toHaveValue(
+      "保存完成后继续输入的新草稿",
+    );
+  } finally {
+    h.releaseSave();
+    h.store.close();
+  }
+});
+
+test("context switch clears attached data and stays off across reload, while capture continues", async ({
+  page,
+}) => {
+  const h = await mount(page, { clearFailure: true });
+  try {
+    await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+    await h.app
+      .getByRole("button", { name: "附到当前聊天", exact: true })
+      .click();
+    await expect.poll(() => h.delivered.length).toBe(1);
+    await h.app.getByRole("switch", { name: "下一轮带入图谱" }).click();
+    await expect(h.app.getByRole("alert")).toContainText("模拟清空失败");
+    await expect(
+      h.app.getByRole("switch", { name: "下一轮带入图谱" }),
+    ).toBeChecked();
+    expect(h.store.get(h.initial.id).contextEnabled).toBe(true);
+    await h.app.getByRole("switch", { name: "下一轮带入图谱" }).click();
+    await expect(
+      h.app.getByRole("switch", { name: "下一轮带入图谱" }),
+    ).not.toBeChecked();
+    expect(h.delivered.at(-1).params.content).toEqual([]);
+    expect(h.store.get(h.initial.id).contextEnabled).toBe(false);
+    await expect(
+      h.app.getByRole("button", { name: "附到当前聊天", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      h.app.getByRole("button", { name: "带图谱新开会话草稿", exact: true }),
+    ).toBeDisabled();
+    await page.reload();
+    await expect(h.app.locator('[data-id="demo-0"]')).toBeVisible();
+    await expect
+      .poll(() => h.store.get(h.initial.id).contextEnabled)
+      .toBe(false);
+    await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+    await expect(
+      h.app.getByRole("switch", { name: "下一轮带入图谱" }),
+    ).not.toBeChecked();
+    await h.app.getByRole("switch", { name: "下一轮带入图谱" }).click();
+    await expect(
+      h.app.getByRole("switch", { name: "下一轮带入图谱" }),
+    ).toBeChecked();
+  } finally {
+    h.store.close();
+  }
+});
+
+test("reloaded native panel clears retained host context, including failure retry without attachment refs", async ({
+  page,
+}) => {
+  const h = await mount(page, { clearFailure: true });
+  try {
+    await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+    await h.app
+      .getByRole("button", { name: "附到当前聊天", exact: true })
+      .click();
+    await expect.poll(() => h.delivered.length).toBe(1);
+    const current = h.store.get(h.initial.id);
+    h.store.mutate(current.id, current.revision, {
+      type: "context",
+      enabled: false,
+    });
+    await page.reload();
+    await expect(h.app.locator('[data-id="demo-0"]')).toBeVisible();
+    await h.app.getByRole("button", { name: "下一轮上下文" }).click();
+    await expect(
+      h.app.getByRole("switch", { name: "下一轮带入图谱" }),
+    ).not.toBeChecked();
+    await expect(h.app.getByRole("alert")).toContainText("宿主未确认清空");
+    expect(h.delivered.at(-1).params.content.length).toBe(1);
+    await h.app
+      .getByRole("button", { name: "重试清空已附上下文", exact: true })
+      .click();
+    await expect.poll(() => h.delivered.at(-1).params.content.length).toBe(0);
+    expect(h.store.get(h.initial.id).contextEnabled).toBe(false);
+  } finally {
+    h.store.close();
+  }
+});
+
+test("switching maps clears edge selection and rejects a delayed checkpoint list from another map", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    h.store.checkpoint(h.initial.id, "A-only checkpoint");
+    h.store.checkpoint(h.other.id, "B-only checkpoint");
+    await h.app.locator(".react-flow__edge").first().dispatchEvent("click");
+    await expect(
+      h.app.getByRole("button", { name: "移除连线", exact: true }),
+    ).toBeVisible();
+    await h.app.getByLabel("版本与检查点", { exact: true }).click();
+    await expect(
+      h.app.getByText("A-only checkpoint", { exact: true }),
+    ).toBeVisible();
+    h.delayHistory();
+    await h.app.getByLabel("版本与检查点", { exact: true }).click();
+    await expect.poll(() => h.historyStarted()).toBeTruthy();
+    await h.app.locator(".board-name").click();
+    await h.app.getByRole("button").filter({ hasText: "另一张图谱" }).click();
+    await expect(
+      h.app.getByText("B-only checkpoint", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      h.app.getByText("A-only checkpoint", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      h.app.getByRole("button", { name: "移除连线", exact: true }),
+    ).toHaveCount(0);
+    expect(h.store.get(h.other.id).edges).toEqual(h.other.edges);
+    h.releaseHistory();
+    await page.waitForTimeout(150);
+    await expect(
+      h.app.getByText("A-only checkpoint", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      h.app.getByText("B-only checkpoint", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    h.releaseHistory();
+    h.store.close();
+  }
+});

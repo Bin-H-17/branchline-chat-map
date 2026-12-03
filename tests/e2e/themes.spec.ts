@@ -1,0 +1,75 @@
+import { test, expect } from "@playwright/test";
+
+test("editor color themes persist and style the full canvas in wide and narrow panels", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button")
+    .filter({ hasText: "示例 · 让聊天长成一张地图" })
+    .click();
+  const themes = [
+    ["solarized-light", "light", "rgb(253, 246, 227)"],
+    ["solarized-dark", "dark", "rgb(0, 43, 54)"],
+    ["vscode-light", "light", "rgb(255, 255, 255)"],
+    ["vscode-dark", "dark", "rgb(30, 30, 30)"],
+  ];
+  for (const [theme, mode, canvas] of themes) {
+    await page.getByLabel("界面风格").selectOption(theme);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.locator(".react-flow")).toHaveClass(
+      new RegExp(`\\b${mode}\\b`),
+    );
+    await expect(page.locator(".canvas")).toHaveCSS("background-color", canvas);
+    await page.reload();
+    await expect(page.getByLabel("界面风格")).toHaveValue(theme);
+    await expect(page.locator("html")).toHaveCSS("color-scheme", mode);
+    // Main, secondary and button text remain legible on their actual surfaces.
+    const contrast = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      const rgb = (color: string) => {
+        const el = document.createElement("span");
+        el.style.color = color;
+        document.body.append(el);
+        const values = getComputedStyle(el)
+          .color.match(/[\d.]+/g)!
+          .slice(0, 3)
+          .map(Number);
+        el.remove();
+        return values.map((v) => {
+          v /= 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
+      };
+      const light = (token: string) =>
+        rgb(style.getPropertyValue(token)).reduce(
+          (v, c, i) => v + c * [0.2126, 0.7152, 0.0722][i],
+          0,
+        );
+      const ratio = (a: string, b: string) =>
+        (Math.max(light(a), light(b)) + 0.05) /
+        (Math.min(light(a), light(b)) + 0.05);
+      return [
+        ratio("--text", "--surface"),
+        ratio("--muted", "--surface"),
+        ratio("--on-accent", "--accent"),
+      ];
+    });
+    expect(
+      contrast.every((value) => value >= 4.5),
+      `${theme}: ${contrast.join(", ")}`,
+    ).toBeTruthy();
+    await page.screenshot({ path: `artifacts/screenshots/${theme}.png` });
+  }
+  await page.getByLabel("界面风格").selectOption("solarized-light");
+  await page.setViewportSize({ width: 480, height: 820 });
+  await expect(page.getByLabel("界面风格")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+  await page.screenshot({
+    path: "artifacts/screenshots/solarized-light-narrow.png",
+  });
+});

@@ -1,0 +1,42 @@
+{
+  "description": "按聊天 ID 分开记录公开提问、最终答复与中断状态；仅在图谱开关开启时注入下一轮上下文。数据保存在本机，不采集隐藏推理。",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/dist/server.cjs\" --hook",
+            "timeout": 10,
+            "additionalContextLimit": 0,
+            "statusMessage": "同步枝序讨论框架"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/dist/server.cjs\" --hook",
+            "timeout": 10,
+            "statusMessage": "保存枝序会话节点"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/dist/server.cjs\" --hook",
+            "timeout": 3,
+            "statusMessage": "标记枝序会话中断"
+          }
+        ]
+      }
+    ]
+  }
+}
