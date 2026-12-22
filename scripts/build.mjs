@@ -51,7 +51,7 @@ await writeFile(
   "dist/build.json",
   JSON.stringify(
     {
-      version: "0.1.1",
+      version: "0.2.0",
       builtAt: new Date().toISOString(),
       bundledPackages: [...bundledPackages].sort(),
       uiSha256: createHash("sha256").update(html).digest("hex"),

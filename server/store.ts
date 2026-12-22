@@ -322,7 +322,17 @@ export class Store {
       n.x = 40;
       n.y = (parent?.y || 0) + 220;
     }
-    n.y = Math.min(n.y, 99000);
+    // Siblings in another subtree can occupy the same column and row.
+    // Probe free slots without displacing nodes the user has arranged.
+    while (n.y > 99000 || b.nodes.some(
+      other => Math.abs(other.x - n.x) < 270 && Math.abs(other.y - n.y) < 170,
+    )) {
+      n.y += 190;
+      if (n.y > 99000) {
+        n.y = 80;
+        n.x = n.x + 310 > 99000 ? 40 : n.x + 310;
+      }
+    }
     b.nodes.push(n);
     if (parent)
       b.edges.push({

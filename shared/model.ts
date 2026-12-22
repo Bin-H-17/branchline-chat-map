@@ -52,6 +52,7 @@ export const NodeSchema = z.object({
   fileName: text(240).default(""),
   content: text(LIMITS.body).default(""),
   locked: z.boolean(),
+  summaryOnly: z.boolean().optional(),
   included: z.boolean(),
   origin: z.enum(["capture", "agent", "user"]),
   attachment: AttachmentSchema.optional(),
@@ -97,6 +98,7 @@ export const OperationSchema = z.discriminatedUnion("type", [
       fileName: true,
       content: true,
       included: true,
+      summaryOnly: true,
       locked: true,
     }).partial(),
   }),
@@ -266,13 +268,19 @@ export function applyOperation(board: Board, raw: unknown): Board {
           id: crypto.randomUUID(),
           source: op.parentId,
           target: op.node.id,
-          kind: op.node.kind === "conversation" ? "context" : "reference",
+          kind: op.node.kind === "file" || op.node.kind === "link" ? "reference" : "context",
         });
       }
       break;
     case "edit": {
       const node = find(op.id);
       Object.assign(node, op.patch);
+      if (node.kind === "conversation" && op.patch.summary !== undefined &&
+          op.patch.summaryOnly === undefined && node.summary.trim()) {
+        node.summaryOnly = true;
+      }
+      if (node.summaryOnly && !node.summary.trim())
+        throw Error("请填写摘要，或先关闭「仅带摘要」");
       if (op.patch.title !== undefined || op.patch.summary !== undefined) {
         node.origin = "user";
         node.locked = true;
@@ -299,7 +307,11 @@ export function applyOperation(board: Board, raw: unknown): Board {
       b.edges = b.edges.filter(
         (e) => !op.ids.includes(e.source) && !op.ids.includes(e.target),
       );
-      if (b.focusId && op.ids.includes(b.focusId)) b.focusId = null;
+      if (b.focusId && op.ids.includes(b.focusId)) {
+        b.focusId = null;
+        // Losing a branch must never silently widen the next handoff.
+        b.contextEnabled = false;
+      }
       break;
     case "group": {
       const ids = [...new Set(op.ids)],
@@ -310,6 +322,7 @@ export function applyOperation(board: Board, raw: unknown): Board {
       first.title = op.title || first.title;
       // A topic has one inclusion switch for the summaries and excerpts of every member.
       first.included = nodes.every((n) => n.included);
+      if (nodes.some(n => n.summaryOnly)) first.summaryOnly = true;
       const groupedTurns = new Set(nodes.flatMap((n) => n.turnIds));
       first.turnIds = b.turns
         .filter((t) => groupedTurns.has(t.id))
@@ -349,33 +362,53 @@ export function applyOperation(board: Board, raw: unknown): Board {
   }
   return validateBoard(b);
 }
-export function selectedIds(b: Board) {
-  if (!b.focusId)
-    return new Set(b.nodes.filter((n) => n.included).map((n) => n.id));
-  const ids = new Set<string>(),
-    stack = [b.focusId];
+// Traverse nearest parents first, including every parent of a joined topic.
+export function upstreamIds(b: Board) {
+  if (!b.focusId) return new Set(b.nodes.map(n => n.id));
+  const ids = new Set([b.focusId]);
   const incoming = new Map<string, string[]>();
-  for (const e of b.edges.filter((e) => e.kind === "context"))
-    incoming.set(e.target, [...(incoming.get(e.target) || []), e.source]);
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (ids.has(id)) continue;
+  for (const e of b.edges) {
+    if (e.kind !== "context") continue;
+    const parents = incoming.get(e.target) ?? [];
+    parents.push(e.source);
+    incoming.set(e.target, parents);
+  }
+  for (const id of ids) {
+    for (const parent of incoming.get(id) ?? []) ids.add(parent);
+  }
+  return ids;
+}
+export function summaryOnlyFor(n: GraphNode, upstream: Set<string>) {
+  return n.kind === "conversation" && (n.summaryOnly || !upstream.has(n.id));
+}
+function selection(b: Board, upstream: Set<string>) {
+  const enabled = new Set(b.nodes.filter(n => n.included).map(n => n.id));
+  const references = new Map<string, string[]>();
+  if (!b.focusId) return { ids: enabled, references };
+  for (const e of b.edges) {
+    if (e.kind !== "reference" || !enabled.has(e.target) || upstream.has(e.target)) continue;
+    const targets = references.get(e.source) ?? [];
+    targets.push(e.target);
+    references.set(e.source, targets);
+  }
+  const ids = new Set<string>();
+  for (const id of upstream) {
+    if (!enabled.has(id)) continue;
     ids.add(id);
-    stack.push(...(incoming.get(id) || []));
+    for (const target of references.get(id) ?? []) ids.add(target);
   }
-  const contextIds = new Set(ids);
-  for (const e of b.edges.filter((e) => e.kind === "reference")) {
-    if (contextIds.has(e.source)) ids.add(e.target);
-  }
-  return new Set(
-    b.nodes.filter((n) => ids.has(n.id) && n.included).map((n) => n.id),
-  );
+  return { ids, references };
+}
+export function selectedIds(b: Board, upstream = upstreamIds(b)) {
+  return selection(b, upstream).ids;
 }
 export function compileContext(b: Board, budget = LIMITS.context) {
   if (budget < 2048) throw Error("上下文预算至少 2048 字符");
-  const ids = selectedIds(b),
+  const upstream = upstreamIds(b),
+    { ids, references } = selection(b, upstream),
     turnMap = new Map(b.turns.map((t) => [t.id, t]));
-  const selected = b.nodes.filter((n) => ids.has(n.id));
+  const byId = new Map(b.nodes.map(n => [n.id, n]));
+  const selected = Array.from(ids, id => byId.get(id)!);
   const candidates = b.edges.filter(
     (e) => ids.has(e.source) && ids.has(e.target),
   );
@@ -393,20 +426,22 @@ export function compileContext(b: Board, budget = LIMITS.context) {
     truncatedFields: 0,
   };
   const size = () => JSON.stringify(envelope).length;
-  const ordered = [...selected]
-    .reverse()
-    .sort((a, c) => Number(c.id === b.focusId) - Number(a.id === b.focusId));
+  const ordered = b.focusId ? selected : selected.reverse();
+  const included = new Set<string>();
   // Preserve topic/summary before allocating space to excerpts of potentially huge grouped turns.
-  for (const n of ordered) {
+  function place(n: GraphNode) {
+    // A captured title can itself be the original prompt, including a superseded value.
+    const summaryOnly = summaryOnlyFor(n, upstream);
     const item = {
       id: n.id,
       kind: n.kind,
-      title: n.title,
+      title: summaryOnly ? "讨论结论" : n.title,
+      summaryOnly: summaryOnly || undefined,
       summary: n.summary.slice(0, 1600),
       origin: n.origin,
-      url: n.url || undefined,
-      file: n.fileName || undefined,
-      attachment: n.attachment
+      url: summaryOnly ? undefined : n.url || undefined,
+      file: summaryOnly ? undefined : n.fileName || undefined,
+      attachment: !summaryOnly && n.attachment
         ? {
             tool: "branchline_attachment",
             boardId: b.id,
@@ -414,24 +449,33 @@ export function compileContext(b: Board, budget = LIMITS.context) {
             mime: n.attachment.mime,
           }
         : undefined,
-      content: n.content.slice(0, 1000) || undefined,
+      content: summaryOnly ? undefined : n.content.slice(0, 1000) || undefined,
       turns: [] as {
         id: string;
         prompt: string;
         answer: string;
         truncated: boolean;
       }[],
-      omittedTurns: n.turnIds.length,
+      omittedTurns: summaryOnly ? 0 : n.turnIds.length,
       truncatedFields:
-        Number(n.summary.length > 1600) + Number(n.content.length > 1000),
+        Number(n.summary.length > 1600) + Number(!summaryOnly && n.content.length > 1000),
     };
     entries.push(item);
     if (size() > budget - 700) {
       entries.pop();
-      envelope.omitted++;
+      return false;
+    }
+    included.add(n.id);
+    return true;
+  }
+  // A skipped source must not reserve a reference shared with a later source.
+  for (const n of ordered) {
+    if (!upstream.has(n.id) || !place(n)) continue;
+    for (const id of references.get(n.id) ?? []) {
+      if (!included.has(id)) place(byId.get(id)!);
     }
   }
-  const included = new Set(entries.map((n) => n.id));
+  envelope.omitted = selected.length - included.size;
   for (const e of candidates) {
     if (!included.has(e.source) || !included.has(e.target)) {
       envelope.omittedRelations++;
@@ -448,7 +492,9 @@ export function compileContext(b: Board, budget = LIMITS.context) {
     }
   }
   for (const entry of entries) {
-    const source = b.nodes.find((n) => n.id === entry.id)!;
+    envelope.truncatedFields += entry.truncatedFields;
+    if (entry.summaryOnly) continue;
+    const source = byId.get(entry.id)!;
     for (const id of [...source.turnIds].reverse()) {
       const t = turnMap.get(id);
       if (!t) continue;
@@ -467,11 +513,12 @@ export function compileContext(b: Board, budget = LIMITS.context) {
     }
     envelope.omittedTurns += entry.omittedTurns;
     envelope.truncatedFields +=
-      entry.truncatedFields +
       entry.turns.filter((t: any) => t.truncated).length;
   }
   return {
     text: JSON.stringify(envelope),
+    nodeIds: entries.map((entry): string => entry.id),
+    summaryIds: entries.filter(entry => entry.summaryOnly).map((entry): string => entry.id),
     nodeCount: entries.length,
     omitted: envelope.omitted,
     omittedRelations: envelope.omittedRelations,

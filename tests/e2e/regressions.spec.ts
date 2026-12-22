@@ -5,6 +5,44 @@ import { Store } from "../../server/store";
 import { seedDemo } from "../../server/demo";
 import { dispatch } from "../../server/service";
 
+test("choose a branch, bring back one summary and retrace it in the same panel", async ({page}) => {
+  const h = await mount(page);
+  try {
+    const app = h.app;
+    const where = app.getByLabel("切换讨论位置");
+    const focus = () => h.store.get(h.initial.id).focusId;
+    await app.locator('[data-id="demo-3"] .discuss').click();
+    await expect.poll(focus).toBe("demo-3");
+    await expect(app.locator('[data-id="demo-3"] .current-topic')).toBeVisible();
+    await where.selectOption("demo-0");
+    await expect.poll(focus).toBe("demo-0");
+    await where.selectOption("demo-2");
+    await expect.poll(focus).toBe("demo-2");
+    await app.locator('[data-id="demo-1"] strong').click();
+    expect(focus()).toBe("demo-2");
+    await app.getByRole("button", {name:"把摘要引用到当前分支"}).click();
+    await expect(app.getByRole("button", {name:"当前分支已引用摘要"})).toBeDisabled();
+    await app.getByRole("button", {name:"下一轮上下文"}).click();
+    await app.getByText("预览图谱上下文", {exact:true}).click();
+    const data = JSON.parse((await app.locator(".context-json").textContent())!);
+    expect(data.nodes.map((n: {id:string}) => n.id)).toEqual(["demo-2","demo-1","demo-0"]);
+    expect(data.nodes[1].summaryOnly).toBe(true);
+    expect(data.nodes[1].turns).toHaveLength(0);
+    await app.getByRole("button", {name:"附到当前聊天",exact:true}).click();
+    await expect.poll(() => h.delivered.some(m=>m.params?.content?.[0]?.text?.includes(JSON.stringify(data)))).toBe(true);
+    await app.getByLabel("关闭详情",{exact:true}).click();
+    await page.setViewportSize({width:390,height:820});
+    await where.selectOption("demo-4");
+    await expect.poll(focus).toBe("demo-4");
+    await expect(app.locator(".branch-anchor")).toContainText("继续探索");
+    expect(await app.locator("html").evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true);
+    await app.getByRole("button",{name:"恢复全局上下文"}).click();
+    await expect.poll(focus).toBeNull();
+  } finally {
+    h.store.close();
+  }
+});
+
 async function mount(page: Page, options: { clearFailure?: boolean } = {}) {
   const store = new Store(mkdtempSync(resolve(".tmp/tests/ui-regression-")));
   seedDemo(store);

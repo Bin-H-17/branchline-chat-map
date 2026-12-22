@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/ext-apps/server";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { compileContext, ID, selectedIds } from "../shared/model";
+import { compileContext, ID, selectedIds, summaryOnlyFor, upstreamIds } from "../shared/model";
 import { dispatch, Command } from "./service";
 import { Store, stableId } from "./store";
 import { readCodexPublicHistory } from "./codex-history";
@@ -15,7 +15,7 @@ import { readCodexPublicHistory } from "./codex-history";
 export const UI_URI = "ui://branchline/map.html";
 export function createMcp(store: Store, html: string) {
   const server = new McpServer(
-    { name: "Branchline", version: "0.1.1" },
+    { name: "Branchline", version: "0.2.0" },
     { maxToolInputElements: 100000 },
   );
   registerAppResource(server, "Branchline map", UI_URI, {}, async () => ({
@@ -159,9 +159,10 @@ export function createMcp(store: Store, html: string) {
             },
           ],
         };
-      if (!selectedIds(board).has(nodeId))
-        throw Error("此节点不在当前上下文的选择范围内");
+      const upstream = upstreamIds(board);
       const n = board.nodes.find((n) => n.id === nodeId);
+      if (!n || !selectedIds(board, upstream).has(nodeId) || summaryOnlyFor(n, upstream))
+        throw Error("此节点不在当前上下文的选择范围内");
       if (!n?.attachment) throw Error("此节点没有存储的附件");
       const a = n.attachment;
       return {

@@ -9,7 +9,7 @@ An editable conversation map for Codex. Each chat turn becomes a node in the sid
 ## Try it in a chat
 
 1. Install Node.js 22.13 or later and a Codex desktop version with plugin panels and hooks. The desktop integration has been tested on Windows. The panel UI is in Chinese.
-2. Download `branchline-0.1.1-plugin.zip` from the [release](https://github.com/Bin-H-17/branchline-chat-map/releases/tag/v0.1.1) and extract it to a folder you plan to keep. Run `node Install.mjs` there, or double-click `Install.cmd` on Windows.
+2. Download `branchline-0.2.0-plugin.zip` from the [release](https://github.com/Bin-H-17/branchline-chat-map/releases/tag/v0.2.0) and extract it to a folder you plan to keep. Run `node Install.mjs` there, or double-click `Install.cmd` on Windows.
 3. Under **Settings → Hooks** in Codex (or `/hooks` in the CLI), review and trust the three Branchline hooks to enable automatic capture. They record a submitted prompt, save the final reply and mark interrupted turns. Reopen Codex to load the plugin.
 4. In a chat, ask Codex to “Sync this chat to Branchline and open its map.” Click a node to see the exchange behind it. Ask a follow-up and watch a new node appear.
 
@@ -17,7 +17,11 @@ For example, add a note with a spending limit, enable **下一轮带入图谱** 
 
 ## Working with the map
 
-Drag nodes to arrange the canvas. Context edges connect related turns. Focusing a topic includes its upstream discussion and directly referenced sources. The context preview shows the selection and any excerpts clipped to fit. An agent can write a summary at the end of a turn. Editing the summary yourself protects it from later agent updates.
+Click a node to inspect it. Drag it to arrange the canvas. Choose **从这里聊** to continue from that point in the same chat. The next captured question branches from there. Use **切换分支** to retrace the discussion or visit a child. **全图** returns to the whole map.
+
+With a focus set, Branchline adds the upstream discussion and its direct references. To bring back one finding, open a conversation on another branch and choose **把摘要引用到当前分支**. The reference follows the saved summary. The original turns stay on that branch. Editing a conversation summary locks it against agent updates and turns on **仅带摘要**. Clear that checkbox to include excerpts again on the active path.
+
+The preview shows what fits now. The next prompt adds a node and can change the selection. Changing focus affects the map supplement. Codex still has its own chat history.
 
 Each chat has its own map and context switch. Turning the switch off stops future map input while capture and summaries continue. Earlier messages remain in the chat history. To stop capture, disable the hooks. Checkpoints save graph revisions, and JSON export includes the conversation and attached files.
 

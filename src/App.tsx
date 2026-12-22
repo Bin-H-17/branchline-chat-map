@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useMemo, memo } from "react";
+import { createContext, useContext, useCallback, useEffect, useRef, useState, useMemo, memo } from "react";
 import {
   ReactFlow,
   Background,
@@ -49,18 +49,21 @@ import {
   freshNode,
   safeUrl,
   selectedIds,
+  upstreamIds,
   LIMITS,
 } from "../shared/model";
 import { Bridge, connectBridge } from "./bridge";
 import { THEMES, resolveTheme } from "../shared/themes";
 
+const Discuss = createContext<(id: string | null) => void>(() => {});
 type CanvasNode = Node<
-  { item: GraphNode; active: boolean; turnCount: number; running: boolean },
+  { item: GraphNode; active: boolean; focused: boolean; turnCount: number; running: boolean },
   "topic"
 >;
 const nodeTypes = {
   topic: memo(function Topic({ data, selected }: NodeProps<CanvasNode>) {
     const n = data.item;
+    const discuss = useContext(Discuss);
     const Icon =
       n.kind === "conversation"
         ? MessageSquare
@@ -71,7 +74,7 @@ const nodeTypes = {
             : StickyNote;
     return (
       <div
-        className={`topic color-${n.color} ${selected ? "chosen" : ""} ${!data.active ? "muted" : ""}`}
+        className={`topic color-${n.color} ${selected ? "chosen" : ""} ${!data.active ? "muted" : ""} ${data.focused ? "discussing" : ""}`}
       >
         <Handle type="target" position={Position.Left} />
         <div className="topic-top">
@@ -97,6 +100,20 @@ const nodeTypes = {
                   ? "待归纳"
                   : ""}
           </span>
+          {data.focused ? (
+            <span className="current-topic"><Focus size={12} />当前</span>
+          ) : n.included && (
+            <button
+              className="nodrag nopan discuss"
+              aria-label={`从这里聊 · ${n.title}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                discuss(n.id);
+              }}
+            >
+              <Focus size={13} />从这里聊
+            </button>
+          )}
         </div>
         <strong>{n.title || "未命名节点"}</strong>
         <p>
@@ -306,9 +323,13 @@ function AppInner() {
     }, 1800);
     return () => clearInterval(timer);
   }, [installBoard]);
+  const context = useMemo(
+    () => (board ? compileContext(board) : null),
+    [board],
+  );
+  const activeIds = useMemo(() => new Set(context?.nodeIds), [context]);
   useEffect(() => {
     if (!board) return;
-    const ids = selectedIds(board);
     setNodes(
       board.nodes.map((n) => ({
         id: n.id,
@@ -317,7 +338,8 @@ function AppInner() {
         selected: selected.includes(n.id),
         data: {
           item: n,
-          active: ids.has(n.id),
+          active: activeIds.has(n.id),
+          focused: n.id === board.focusId,
           turnCount: n.turnIds.length,
           running: n.turnIds.some(
             (id) => board.turns.find((t) => t.id === id)?.status === "running",
@@ -325,7 +347,7 @@ function AppInner() {
         },
       })),
     );
-  }, [board, selected]);
+  }, [board, selected, activeIds]);
   const focusNode = board?.nodes.find((n) => n.id === selected[0]);
   useEffect(() => {
     setEdit({
@@ -459,6 +481,19 @@ function AppInner() {
     if (panel === "history" && bridge && board?.id)
       void loadHistory().catch((e) => setError(e.message));
   }, [board?.id, panel, bridge, loadHistory]);
+  const anchor = board?.nodes.find(n => n.id === board.focusId);
+  const upstream = useMemo(() => board ? upstreamIds(board) : new Set<string>(), [board]);
+  const children = new Set(board?.edges.filter(e => e.kind === "context" && e.source === board.focusId).map(e => e.target));
+  const ancestors = useMemo(() => {
+    if (!board?.focusId) return [];
+    const byId = new Map(board.nodes.map(n => [n.id, n]));
+    return Array.from(upstream, id => byId.get(id)!).filter(n => n.id !== board.focusId);
+  }, [board, upstream]);
+  const candidates = useMemo(() => board ? selectedIds(board, upstream) : new Set<string>(), [board, upstream]);
+  const directlyQuoted = anchor && focusNode && board?.edges.some(
+    e => e.kind === "reference" && e.source === anchor.id && e.target === focusNode.id,
+  );
+  const summaryIds = useMemo(() => new Set(context?.summaryIds), [context]);
   const edges: Edge[] = (board?.edges || []).map((e) => ({
     ...e,
     type: "step",
@@ -466,18 +501,34 @@ function AppInner() {
     selected: e.id === edgeId,
     style: {
       stroke: e.kind === "reference" ? "var(--ref-edge)" : "var(--edge)",
-      strokeWidth: 1.5,
+      strokeWidth: anchor && activeIds.has(e.source) && activeIds.has(e.target) ? 2.5 : 1.5,
+      opacity: anchor && !(activeIds.has(e.source) && activeIds.has(e.target)) ? 0.32 : 1,
       strokeDasharray: e.kind === "reference" ? "5 5" : undefined,
     },
   }));
-  const context = useMemo(
-    () => (board ? compileContext(board) : null),
-    [board],
-  );
-  const activeIds = useMemo(
-    () => (board ? selectedIds(board) : new Set<string>()),
-    [board],
-  );
+  const locate = useCallback((n: GraphNode) => {
+    void flow.setCenter(n.x + 122, n.y + 68, {
+      zoom: Math.max(flow.getZoom(), 0.72), duration: 200,
+    });
+  }, [flow]);
+  const anchorId = anchor?.id;
+  useEffect(() => {
+    if (!anchorId) return;
+    const timer = setTimeout(() => {
+      const target = boardRef.current?.nodes.find(n => n.id === anchorId);
+      if (target && !interacting.current) locate(target);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [anchorId, board?.id, locate]);
+  async function discuss(id: string | null) {
+    if (!canNavigate() || busy) return;
+    if (await mutate({type:"focus", id})) {
+      setSelected([]);
+      setEdgeId(undefined);
+      setPanel(null);
+      if (!id) void flow.fitView({padding:0.25, duration:220});
+    }
+  }
   useEffect(() => {
     if (
       !board ||
@@ -604,7 +655,7 @@ function AppInner() {
         ],
       modal === "link" ? "link" : modal === "file" ? "file" : "note",
     );
-    const parent = board.nodes.find((n) => n.id === selected[0]);
+    const parent = board.nodes.find((n) => n.id === (selected[0] ?? board.focusId));
     n.x = parent ? parent.x + 310 : 80;
     n.y = parent ? parent.y + 210 : 80;
     while (
@@ -859,8 +910,29 @@ function AppInner() {
           </button>
         </div>
       </div>
+      {board && anchor && (
+        <nav className="branch-nav" aria-label="讨论导航">
+          <button className="branch-anchor" onClick={() => locate(anchor)} title={anchor.title} aria-label={`定位焦点 · ${anchor.title}`}>
+            <Focus size={15} />
+            <span>{anchor.title}</span>
+          </button>
+          {(ancestors.length > 0 || children.size > 0) && (
+            <select aria-label="切换讨论位置" value="" disabled={busy} onChange={e => void discuss(e.target.value)}>
+              <option disabled value="">切换分支</option>
+              {ancestors.length > 0 && <optgroup label="回到上游">
+                {ancestors.map(n => <option key={n.id} value={n.id} disabled={!n.included}>{n.title}</option>)}
+              </optgroup>}
+              {children.size > 0 && <optgroup label="继续下游">
+                {board.nodes.filter(n => children.has(n.id)).map(n => <option key={n.id} value={n.id} disabled={!n.included}>{n.title}</option>)}
+              </optgroup>}
+            </select>
+          )}
+          <button aria-label="恢复全局上下文" disabled={busy} onClick={() => void discuss(null)}>全图</button>
+        </nav>
+      )}
       <div className={`work-area ${panel ? "with-panel" : ""}`}>
         <main className="canvas" aria-label="会话思维导图">
+          <Discuss.Provider value={discuss}>
           <ReactFlow<CanvasNode>
             nodes={nodes}
             edges={edges}
@@ -933,6 +1005,7 @@ function AppInner() {
               nodeColor={(n) => `var(--${n.data.item.color})`}
             />
           </ReactFlow>
+          </Discuss.Provider>
           {!board && (
             <div className="empty-canvas">
               <GitBranch size={44} />
@@ -991,7 +1064,7 @@ function AppInner() {
           )}
           <div className="canvas-caption">
             <span className="dot online" />
-            {board?.focusId ? "关注当前分支" : "全局视野"}
+            {board && !board.contextEnabled ? "图谱回传已关闭" : anchor ? `聚焦中 · 预览 ${context?.nodeCount} 个节点` : "全局视野"}
             <span>拖动画布 · 滚轮缩放 · Shift 框选</span>
           </div>
         </main>
@@ -1140,17 +1213,27 @@ function AppInner() {
                       />
                       纳入下一轮上下文
                     </label>
+                    {focusNode.kind === "conversation" && (focusNode.summary.trim() || focusNode.summaryOnly) && (
+                      <label className="checkbox-label">
+                        <input type="checkbox" checked={!!focusNode.summaryOnly} disabled={busy || dirty}
+                          onChange={e => void mutate({type:"edit",id:focusNode.id,patch:{summaryOnly:e.target.checked}})} />
+                        仅带摘要，保留原文供回看
+                      </label>
+                    )}
+                    {anchor && focusNode.kind === "conversation" && focusNode.included &&
+                      !upstream.has(focusNode.id) && focusNode.summary.trim() && (
+                      <button className="wide" disabled={busy || dirty || !anchor.included || directlyQuoted || summaryIds.has(focusNode.id)}
+                        onClick={() => void mutate({type:"connect",source:anchor.id,target:focusNode.id,kind:"reference"})}>
+                        <Link2 size={15}/>{summaryIds.has(focusNode.id) ? "当前分支已引用摘要" :
+                          !anchor.included ? "请先纳入当前焦点" :
+                          directlyQuoted ? "已引用 · 超出预览预算" :
+                          candidates.has(focusNode.id) ? "上游引用超预算 · 在这里直接引用" : "把摘要引用到当前分支"}
+                      </button>
+                    )}
                     <button
                       className="wide"
-                      onClick={() =>
-                        void mutate({
-                          type: "focus",
-                          id:
-                            board?.focusId === focusNode.id
-                              ? null
-                              : focusNode.id,
-                        })
-                      }
+                      disabled={busy || (!focusNode.included && board?.focusId !== focusNode.id)}
+                      onClick={() => void discuss(board?.focusId === focusNode.id ? null : focusNode.id)}
                     >
                       <Focus size={16} />
                       {board?.focusId === focusNode.id
@@ -1158,7 +1241,7 @@ function AppInner() {
                         : "从这里继续讨论"}
                     </button>
                     <p className="hint">
-                      关注此节点后，将使用它的上游讨论和直接引用资料。下一次聊天从这里继续长出分支。
+                      下一轮从焦点长出新节点。开启回传后，枝序会带上焦点、上游和直接引用。原聊天历史仍在。
                     </p>
                     {focusNode.url && (
                       <a
@@ -1245,7 +1328,7 @@ function AppInner() {
                         const target = focusNode.id;
                         setConfirmation({
                           title:
-                            "移除节点及连线？原始轮次仍保留，可通过检查点恢复结构。",
+                            target === anchor?.id ? "移除当前焦点会关闭图谱回传，避免自动带入其他分支。确认移除？" : "移除节点及连线？原始轮次仍保留，可通过检查点恢复结构。",
                           action: async () => {
                             await mutate({ type: "remove", ids: [target] });
                             setSelected([]);
@@ -1293,8 +1376,8 @@ function AppInner() {
                   </label>
                   <p className="hint">
                     {board.contextEnabled
-                      ? "已开启。每轮收尾由 Agent 更新公开摘要，下次发送时读取最新图谱。"
-                      : "已关闭。仍记录对话与生成摘要；图谱内容不再自动带入下一轮。"}
+                      ? "启用钩子后，发送时读取最新图谱。Agent 可在本轮结束时写入摘要。"
+                      : "已关闭。钩子仍可记录公开问答，图谱不再自动带入下一轮。"}
                   </p>
                   {(clearPending ||
                     (!board.contextEnabled && attachedId === board.id)) && (
@@ -1314,12 +1397,12 @@ function AppInner() {
                   <div className="context-stat">
                     <b>{board.contextEnabled ? context.nodeCount : 0}</b>
                     <span>
-                      个节点将进入下一轮
+                      个节点在本次预览中
                       <br />
                       <small>图谱修订 r{board.revision}</small>
                     </span>
                   </div>
-                  <p>你在图中整理的关系，会作为当前讨论框架提供给 Agent。</p>
+                  <p>预览基于当前图谱。发送时会加入新问题并重新计算范围。</p>
                   <div className="context-note">
                     {board.focusId
                       ? "当前仅关注选中分支及其上游、引用资料。"
@@ -1337,12 +1420,12 @@ function AppInner() {
                     </p>
                   )}
                   <div className="context-list">
-                    {board.nodes
-                      .filter((n) => activeIds.has(n.id))
+                    {context.nodeIds
+                      .map(id => board.nodes.find(n => n.id === id)!)
                       .map((n) => (
                         <button key={n.id} onClick={() => select([n.id])}>
                           <span className={`small-dot color-${n.color}`} />
-                          {n.title}
+                          {n.title}{summaryIds.has(n.id) && " · 仅摘要"}
                         </button>
                       ))}
                   </div>
@@ -1400,7 +1483,7 @@ function AppInner() {
                   <details>
                     <summary>
                       {board.contextEnabled
-                        ? "查看实际发送内容"
+                        ? "预览图谱上下文"
                         : "预览候选内容（当前不发送）"}
                     </summary>
                     <pre className="context-json">

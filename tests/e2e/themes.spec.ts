@@ -59,7 +59,19 @@ test("editor color themes persist and style the full canvas in wide and narrow p
       contrast.every((value) => value >= 4.5),
       `${theme}: ${contrast.join(", ")}`,
     ).toBeTruthy();
+    if (theme === "solarized-light") {
+      await page.locator('[data-id="demo-4"] .discuss').click();
+      await expect(page.locator('[data-id="demo-4"] .current-topic')).toBeVisible();
+      // Let the focus animation finish before framing the full graph.
+      await page.waitForTimeout(500);
+      await page.locator(".react-flow__controls-fitview").click();
+      await page.waitForTimeout(450);
+    }
     await page.screenshot({ path: `artifacts/screenshots/${theme}.png` });
+    if (theme === "solarized-light") {
+      await page.getByRole("button", { name: "恢复全局上下文" }).click();
+      await expect(page.locator(".branch-anchor")).toHaveCount(0);
+    }
   }
   await page.getByLabel("界面风格").selectOption("solarized-light");
   await page.setViewportSize({ width: 480, height: 820 });

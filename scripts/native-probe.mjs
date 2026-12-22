@@ -56,7 +56,7 @@ function call(method, params) {
 const report = { checkedAt: new Date().toISOString(), noModelTurn: true };
 try {
   const init = await call("initialize", {
-    clientInfo: { name: "branchline_native_probe", version: "0.1.1" },
+    clientInfo: { name: "branchline_native_probe", version: "0.2.0" },
     capabilities: { experimentalApi: true },
   });
   child.stdin.write(
@@ -66,7 +66,7 @@ try {
   const plugin = await call("plugin/read", {
     pluginName: "branchline",
     marketplacePath: resolve(
-      "release/branchline-0.1.1/.agents/plugins/marketplace.json",
+      "release/branchline-0.2.0/.agents/plugins/marketplace.json",
     ),
   });
   report.plugin = plugin.plugin?.summary?.name;

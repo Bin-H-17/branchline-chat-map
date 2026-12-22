@@ -72,7 +72,7 @@ export async function connectBridge(
     };
   }
   const app = new App(
-    { name: "Branchline", version: "0.1.1" },
+    { name: "Branchline", version: "0.2.0" },
     {},
     { autoResize: false },
   );
