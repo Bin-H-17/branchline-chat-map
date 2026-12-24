@@ -72,6 +72,8 @@ export const BoardSchema = z.object({
   edges: z.array(EdgeSchema).max(LIMITS.edges),
   turns: z.array(TurnSchema).max(LIMITS.turns),
   focusId: ID.nullable(),
+  // The previous manual discussion position belongs to this map, never to the prompt.
+  returnId: ID.optional(),
   theme: Theme,
   contextEnabled: z.boolean().default(true),
   updatedAt: text(40),
@@ -218,6 +220,9 @@ export function validateBoard(input: unknown): Board {
     }
   }
   if (b.focusId && !ids.has(b.focusId)) throw Error("关注节点不存在");
+  if (b.returnId && (b.returnId === b.focusId ||
+      !b.nodes.some(n => n.id === b.returnId && n.included)))
+    delete b.returnId;
   const pairs = new Set<string>();
   for (const e of b.edges) {
     const key = `${e.source}/${e.target}/${e.kind}`;
@@ -316,6 +321,7 @@ export function applyOperation(board: Board, raw: unknown): Board {
     case "group": {
       const ids = [...new Set(op.ids)],
         nodes = ids.map(find);
+      if (b.returnId && ids.includes(b.returnId)) delete b.returnId;
       if (nodes.some((n) => n.kind !== "conversation"))
         throw Error("只能将会话节点合为一个话题");
       const first = nodes[0];
@@ -348,6 +354,11 @@ export function applyOperation(board: Board, raw: unknown): Board {
       break;
     }
     case "focus":
+      if (op.id && !find(op.id).included)
+        throw Error("请先将该节点纳入上下文，再从这里聊");
+      // Only explicit switches replace the return position. New turns advance
+      // focus in Store.ensureTurn without overwriting the branch we left.
+      if (b.focusId && b.focusId !== op.id) b.returnId = b.focusId;
       b.focusId = op.id;
       break;
     case "theme":

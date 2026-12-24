@@ -423,6 +423,72 @@ small,
 .branch-nav select {
   max-width: 100px;
 }
+.branch-nav .branch-back, .branch-nav .find-topic {
+  color: var(--accent);
+  gap: 4px;
+}
+.all-topics {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent);
+}
+.topic-finder.dialog {
+  color: var(--text);
+  width: min(490px, 94vw);
+  max-height: min(82vh, 640px);
+  padding: 18px;
+  margin: auto;
+}
+.topic-finder[open] {
+  display: flex;
+  flex-direction: column;
+}
+.topic-finder::backdrop {
+  background: #101d1b55;
+  backdrop-filter: blur(4px);
+}
+.finder-hint {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 14px 0 8px;
+}
+.finder-results { overflow: auto; overscroll-behavior: contain; }
+.finder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  border-top: 1px solid var(--line);
+}
+.finder-inspect {
+  flex: 1;
+  min-width: 0;
+  align-items: stretch;
+  flex-direction: column;
+  text-align: left;
+  gap: 4px;
+  background: transparent;
+  border-color: transparent;
+  padding: 6px;
+}
+.finder-inspect > * {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.finder-inspect small, .finder-inspect span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.finder-inspect b { color: var(--accent); margin-right: 4px; }
+.finder-go { font-size: 11px; padding: 6px; }
+@media (max-width: 480px) {
+  .branch-nav { padding: 6px 8px; gap: 4px; }
+  .branch-nav button, .branch-nav select { padding: 6px; }
+  .branch-nav .find-topic span { display: none; }
+  .branch-nav select { max-width: 82px; }
+}
 .branch-nav .branch-anchor {
   justify-content: flex-start;
   min-width: 0;

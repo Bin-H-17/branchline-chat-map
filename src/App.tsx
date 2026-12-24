@@ -53,6 +53,7 @@ import {
   LIMITS,
 } from "../shared/model";
 import { Bridge, connectBridge } from "./bridge";
+import { TopicFinder } from "./TopicFinder";
 import { THEMES, resolveTheme } from "../shared/themes";
 
 const Discuss = createContext<(id: string | null) => void>(() => {});
@@ -157,9 +158,10 @@ function AppInner() {
   const [selected, setSelected] = useState<string[]>([]);
   const [edgeId, setEdgeId] = useState<string>();
   const [panel, setPanel] = useState<"node" | "context" | "history" | null>(
-    "node",
+    null,
   );
   const [picker, setPicker] = useState(false);
+  const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("正在连接面板…");
   const [error, setError] = useState("");
@@ -214,6 +216,7 @@ function AppInner() {
       return;
     if (prev?.id !== b.id) {
       historyRequest.current++;
+      setFinding(false);
       setHistory([]);
       setEdgeId(undefined);
       setSelected([]);
@@ -482,6 +485,7 @@ function AppInner() {
       void loadHistory().catch((e) => setError(e.message));
   }, [board?.id, panel, bridge, loadHistory]);
   const anchor = board?.nodes.find(n => n.id === board.focusId);
+  const previous = board?.nodes.find(n => n.id === board.returnId && n.included);
   const upstream = useMemo(() => board ? upstreamIds(board) : new Set<string>(), [board]);
   const children = new Set(board?.edges.filter(e => e.kind === "context" && e.source === board.focusId).map(e => e.target));
   const ancestors = useMemo(() => {
@@ -867,6 +871,8 @@ function AppInner() {
         <div className="toolbar-group">
           <button
             className={panel === "context" ? "active" : ""}
+            aria-label="下一轮上下文"
+            title="下一轮上下文"
             disabled={!board}
             onClick={() => setPanel(panel === "context" ? null : "context")}
           >
@@ -910,101 +916,182 @@ function AppInner() {
           </button>
         </div>
       </div>
-      {board && anchor && (
+      {board && board.nodes.length > 0 && (
         <nav className="branch-nav" aria-label="讨论导航">
-          <button className="branch-anchor" onClick={() => locate(anchor)} title={anchor.title} aria-label={`定位焦点 · ${anchor.title}`}>
-            <Focus size={15} />
-            <span>{anchor.title}</span>
+          {previous && (
+            <button
+              className="branch-back"
+              disabled={busy}
+              aria-label={`返回话题 · ${previous.title || "未命名节点"}`}
+              title={`返回 · ${previous.title || "未命名节点"}`}
+              onClick={() => void discuss(previous.id)}
+            >
+              <Undo2 size={14} />
+              返回
+            </button>
+          )}
+          {anchor ? (
+            <button
+              className="branch-anchor"
+              onClick={() => locate(anchor)}
+              title={anchor.title}
+              aria-label={`定位焦点 · ${anchor.title}`}
+            >
+              <Focus size={15} />
+              <span>{anchor.title || "未命名节点"}</span>
+            </button>
+          ) : (
+            <span className="all-topics">
+              全图 · {board.nodes.length} 个节点
+            </span>
+          )}
+          <button
+            className="find-topic"
+            title="查找话题"
+            aria-label="查找话题"
+            disabled={busy}
+            onClick={() => {
+              if (canNavigate()) setFinding(true);
+            }}
+          >
+            <Search size={14} />
+            <span>找话题</span>
           </button>
-          {(ancestors.length > 0 || children.size > 0) && (
-            <select aria-label="切换讨论位置" value="" disabled={busy} onChange={e => void discuss(e.target.value)}>
-              <option disabled value="">切换分支</option>
-              {ancestors.length > 0 && <optgroup label="回到上游">
-                {ancestors.map(n => <option key={n.id} value={n.id} disabled={!n.included}>{n.title}</option>)}
-              </optgroup>}
-              {children.size > 0 && <optgroup label="继续下游">
-                {board.nodes.filter(n => children.has(n.id)).map(n => <option key={n.id} value={n.id} disabled={!n.included}>{n.title}</option>)}
-              </optgroup>}
+          {anchor && (ancestors.length > 0 || children.size > 0) && (
+            <select
+              aria-label="切换讨论位置"
+              value=""
+              disabled={busy}
+              onChange={(e) => void discuss(e.target.value)}
+            >
+              <option disabled value="">
+                切换分支
+              </option>
+              {ancestors.length > 0 && (
+                <optgroup label="回到上游">
+                  {ancestors.map((n) => (
+                    <option key={n.id} value={n.id} disabled={!n.included}>
+                      {n.title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {children.size > 0 && (
+                <optgroup label="继续下游">
+                  {board.nodes
+                    .filter((n) => children.has(n.id))
+                    .map((n) => (
+                      <option key={n.id} value={n.id} disabled={!n.included}>
+                        {n.title}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
             </select>
           )}
-          <button aria-label="恢复全局上下文" disabled={busy} onClick={() => void discuss(null)}>全图</button>
+          {anchor && (
+            <button
+              aria-label="恢复全局上下文"
+              disabled={busy}
+              onClick={() => void discuss(null)}
+            >
+              全图
+            </button>
+          )}
         </nav>
+      )}
+      {board && finding && (
+        <TopicFinder
+          board={board}
+          busy={busy}
+          close={() => setFinding(false)}
+          inspect={(node) => {
+            setFinding(false);
+            if (!canNavigate()) return;
+            select([node.id]);
+            locate(node);
+          }}
+          discuss={(id) => {
+            setFinding(false);
+            void discuss(id);
+          }}
+        />
       )}
       <div className={`work-area ${panel ? "with-panel" : ""}`}>
         <main className="canvas" aria-label="会话思维导图">
           <Discuss.Provider value={discuss}>
-          <ReactFlow<CanvasNode>
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            onNodesChange={(changes) =>
-              setNodes((ns) => applyNodeChanges(changes, ns))
-            }
-            onNodeDragStart={() => {
-              interacting.current = true;
-            }}
-            onNodeDragStop={(_, node, dragged) => {
-              interacting.current = false;
-              void mutate({
-                type: "move",
-                positions: (dragged.length ? dragged : [node]).map((n) => ({
-                  id: n.id,
-                  x: n.position.x,
-                  y: n.position.y,
-                })),
-              });
-            }}
-            onNodeClick={(event, n) =>
-              select(
-                event.shiftKey
-                  ? selected.includes(n.id)
-                    ? selected.filter((id) => id !== n.id)
-                    : [...selected, n.id]
-                  : [n.id],
-              )
-            }
-            onSelectionEnd={() => {
-              const ids = flow
-                .getNodes()
-                .filter((n) => n.selected)
-                .map((n) => n.id);
-              if (ids.length > 1) select(ids);
-            }}
-            onEdgeClick={(_, e) => {
-              setEdgeId(e.id);
-            }}
-            onConnect={(c: Connection) => {
-              if (c.source && c.target)
-                void mutate({
-                  type: "connect",
-                  source: c.source,
-                  target: c.target,
-                  kind: "context",
-                });
-            }}
-            onPaneClick={() => {
-              if (!dirty) {
-                setSelected([]);
-                setEdgeId(undefined);
+            <ReactFlow<CanvasNode>
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              onNodesChange={(changes) =>
+                setNodes((ns) => applyNodeChanges(changes, ns))
               }
-            }}
-            fitView
-            fitViewOptions={{ padding: 0.3 }}
-            minZoom={0.12}
-            maxZoom={1.8}
-            deleteKeyCode={null}
-            selectionOnDrag
-            multiSelectionKeyCode="Shift"
-            colorMode={THEMES[resolveTheme(board?.theme, hostTheme)].mode}
-          >
-            <Background gap={22} size={1} />
-            <Controls showInteractive={false} />
-            <MiniMap<CanvasNode>
-              pannable
-              zoomable
-              nodeColor={(n) => `var(--${n.data.item.color})`}
-            />
-          </ReactFlow>
+              onNodeDragStart={() => {
+                interacting.current = true;
+              }}
+              onNodeDragStop={(_, node, dragged) => {
+                interacting.current = false;
+                void mutate({
+                  type: "move",
+                  positions: (dragged.length ? dragged : [node]).map((n) => ({
+                    id: n.id,
+                    x: n.position.x,
+                    y: n.position.y,
+                  })),
+                });
+              }}
+              onNodeClick={(event, n) =>
+                select(
+                  event.shiftKey
+                    ? selected.includes(n.id)
+                      ? selected.filter((id) => id !== n.id)
+                      : [...selected, n.id]
+                    : [n.id],
+                )
+              }
+              onSelectionEnd={() => {
+                const ids = flow
+                  .getNodes()
+                  .filter((n) => n.selected)
+                  .map((n) => n.id);
+                if (ids.length > 1) select(ids);
+              }}
+              onEdgeClick={(_, e) => {
+                setEdgeId(e.id);
+              }}
+              onConnect={(c: Connection) => {
+                if (c.source && c.target)
+                  void mutate({
+                    type: "connect",
+                    source: c.source,
+                    target: c.target,
+                    kind: "context",
+                  });
+              }}
+              onPaneClick={() => {
+                if (!dirty) {
+                  setSelected([]);
+                  setEdgeId(undefined);
+                }
+              }}
+              fitView
+              fitViewOptions={{ padding: 0.3 }}
+              minZoom={0.12}
+              maxZoom={1.8}
+              deleteKeyCode={null}
+              selectionOnDrag
+              multiSelectionKeyCode="Shift"
+              colorMode={THEMES[resolveTheme(board?.theme, hostTheme)].mode}
+            >
+              <Background gap={22} size={1} />
+              <Controls showInteractive={false} />
+              <MiniMap<CanvasNode>
+                pannable
+                zoomable
+                nodeColor={(n) => `var(--${n.data.item.color})`}
+              />
+            </ReactFlow>
           </Discuss.Provider>
           {!board && (
             <div className="empty-canvas">
@@ -1064,7 +1151,11 @@ function AppInner() {
           )}
           <div className="canvas-caption">
             <span className="dot online" />
-            {board && !board.contextEnabled ? "图谱回传已关闭" : anchor ? `聚焦中 · 预览 ${context?.nodeCount} 个节点` : "全局视野"}
+            {board && !board.contextEnabled
+              ? "图谱回传已关闭"
+              : anchor
+                ? `聚焦中 · 预览 ${context?.nodeCount} 个节点`
+                : "全局视野"}
             <span>拖动画布 · 滚轮缩放 · Shift 框选</span>
           </div>
         </main>
@@ -1213,27 +1304,70 @@ function AppInner() {
                       />
                       纳入下一轮上下文
                     </label>
-                    {focusNode.kind === "conversation" && (focusNode.summary.trim() || focusNode.summaryOnly) && (
-                      <label className="checkbox-label">
-                        <input type="checkbox" checked={!!focusNode.summaryOnly} disabled={busy || dirty}
-                          onChange={e => void mutate({type:"edit",id:focusNode.id,patch:{summaryOnly:e.target.checked}})} />
-                        仅带摘要，保留原文供回看
-                      </label>
-                    )}
-                    {anchor && focusNode.kind === "conversation" && focusNode.included &&
-                      !upstream.has(focusNode.id) && focusNode.summary.trim() && (
-                      <button className="wide" disabled={busy || dirty || !anchor.included || directlyQuoted || summaryIds.has(focusNode.id)}
-                        onClick={() => void mutate({type:"connect",source:anchor.id,target:focusNode.id,kind:"reference"})}>
-                        <Link2 size={15}/>{summaryIds.has(focusNode.id) ? "当前分支已引用摘要" :
-                          !anchor.included ? "请先纳入当前焦点" :
-                          directlyQuoted ? "已引用 · 超出预览预算" :
-                          candidates.has(focusNode.id) ? "上游引用超预算 · 在这里直接引用" : "把摘要引用到当前分支"}
-                      </button>
-                    )}
+                    {focusNode.kind === "conversation" &&
+                      (focusNode.summary.trim() || focusNode.summaryOnly) && (
+                        <label className="checkbox-label">
+                          <input
+                            type="checkbox"
+                            checked={!!focusNode.summaryOnly}
+                            disabled={busy || dirty}
+                            onChange={(e) =>
+                              void mutate({
+                                type: "edit",
+                                id: focusNode.id,
+                                patch: { summaryOnly: e.target.checked },
+                              })
+                            }
+                          />
+                          仅带摘要，保留原文供回看
+                        </label>
+                      )}
+                    {anchor &&
+                      focusNode.kind === "conversation" &&
+                      focusNode.included &&
+                      !upstream.has(focusNode.id) &&
+                      focusNode.summary.trim() && (
+                        <button
+                          className="wide"
+                          disabled={
+                            busy ||
+                            dirty ||
+                            !anchor.included ||
+                            directlyQuoted ||
+                            summaryIds.has(focusNode.id)
+                          }
+                          onClick={() =>
+                            void mutate({
+                              type: "connect",
+                              source: anchor.id,
+                              target: focusNode.id,
+                              kind: "reference",
+                            })
+                          }
+                        >
+                          <Link2 size={15} />
+                          {summaryIds.has(focusNode.id)
+                            ? "当前分支已引用摘要"
+                            : !anchor.included
+                              ? "请先纳入当前焦点"
+                              : directlyQuoted
+                                ? "已引用 · 超出预览预算"
+                                : candidates.has(focusNode.id)
+                                  ? "上游引用超预算 · 在这里直接引用"
+                                  : "把摘要引用到当前分支"}
+                        </button>
+                      )}
                     <button
                       className="wide"
-                      disabled={busy || (!focusNode.included && board?.focusId !== focusNode.id)}
-                      onClick={() => void discuss(board?.focusId === focusNode.id ? null : focusNode.id)}
+                      disabled={
+                        busy ||
+                        (!focusNode.included && board?.focusId !== focusNode.id)
+                      }
+                      onClick={() =>
+                        void discuss(
+                          board?.focusId === focusNode.id ? null : focusNode.id,
+                        )
+                      }
                     >
                       <Focus size={16} />
                       {board?.focusId === focusNode.id
@@ -1328,7 +1462,9 @@ function AppInner() {
                         const target = focusNode.id;
                         setConfirmation({
                           title:
-                            target === anchor?.id ? "移除当前焦点会关闭图谱回传，避免自动带入其他分支。确认移除？" : "移除节点及连线？原始轮次仍保留，可通过检查点恢复结构。",
+                            target === anchor?.id
+                              ? "移除当前焦点会关闭图谱回传，避免自动带入其他分支。确认移除？"
+                              : "移除节点及连线？原始轮次仍保留，可通过检查点恢复结构。",
                           action: async () => {
                             await mutate({ type: "remove", ids: [target] });
                             setSelected([]);
@@ -1421,11 +1557,12 @@ function AppInner() {
                   )}
                   <div className="context-list">
                     {context.nodeIds
-                      .map(id => board.nodes.find(n => n.id === id)!)
+                      .map((id) => board.nodes.find((n) => n.id === id)!)
                       .map((n) => (
                         <button key={n.id} onClick={() => select([n.id])}>
                           <span className={`small-dot color-${n.color}`} />
-                          {n.title}{summaryIds.has(n.id) && " · 仅摘要"}
+                          {n.title}
+                          {summaryIds.has(n.id) && " · 仅摘要"}
                         </button>
                       ))}
                   </div>

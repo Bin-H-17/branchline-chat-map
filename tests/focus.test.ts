@@ -173,3 +173,99 @@ test("a nearby citation beats distant ancestors and follows only included source
   citation.summary = "长".repeat(1601);
   assert.equal(compileContext(board).truncatedFields, 1);
 });
+test("return survives automatic follow-ups and reopening, without adding its target to context", () => {
+  mkdirSync(".tmp/tests", { recursive: true });
+  const dir = mkdtempSync(resolve(".tmp/tests/return-"));
+  let store = new Store(dir);
+  try {
+    const board = freshBoard("manual");
+    board.nodes.push(
+      freshNode("a", "earlier subject"),
+      freshNode("b", "current subject"),
+    );
+    board.focusId = "a";
+    const start = store.importBoard(board);
+    const picked = store.mutate(start.id, start.revision, {
+      type: "focus",
+      id: "b",
+    });
+    assert.equal(picked.returnId, "a");
+    assert.doesNotMatch(
+      compileContext(picked).text,
+      /earlier subject|returnId/,
+    );
+    store.close();
+    store = new Store(dir);
+    assert.equal(store.get(start.id).returnId, "a");
+    const follow = store.capture({
+      session_id: "return-test",
+      turn_id: "root",
+      prompt: "main",
+      hook_event_name: "UserPromptSubmit",
+    }).board;
+    const root = follow.nodes[0].id;
+    const second = store.capture({
+      session_id: "return-test",
+      turn_id: "first",
+      prompt: "first branch",
+      hook_event_name: "UserPromptSubmit",
+    }).board;
+    const leaf = second.nodes.at(-1)!.id;
+    const select = (id: string) =>
+      store.mutate(second.id, store.revision(second.id), { type: "focus", id });
+    select(leaf);
+    select(root);
+    const next = store.capture({
+      session_id: "return-test",
+      turn_id: "second",
+      prompt: "other branch",
+      hook_event_name: "UserPromptSubmit",
+    }).board;
+    assert.equal(next.returnId, leaf);
+    assert.doesNotMatch(compileContext(next).text, /first branch/);
+    const back = select(next.returnId!);
+    assert.equal(back.returnId, next.focusId);
+    assert.equal(back.focusId, leaf);
+    assert.equal(back.edges.length, 2);
+    assert.doesNotMatch(compileContext(back).text, /other branch/);
+    assert.equal(store.get(start.id).returnId, "a");
+  } finally {
+    store.close();
+  }
+});
+
+test("unavailable return targets disappear and never widen the focus", () => {
+  const board = freshBoard("availability");
+  board.nodes.push(
+    freshNode("a", "one", "conversation"),
+    freshNode("b", "two", "conversation"),
+    freshNode("c", "three", "conversation"),
+  );
+  board.focusId = "a";
+  board.contextEnabled = false;
+  const switched = applyOperation(board, { type: "focus", id: "b" });
+  const excluded = applyOperation(switched, {
+    type: "edit",
+    id: "a",
+    patch: { included: false },
+  });
+  assert.equal(excluded.returnId, undefined);
+  assert.throws(() => applyOperation(excluded, { type: "focus", id: "a" }));
+  assert.equal(
+    applyOperation(switched, { type: "remove", ids: ["a"] }).returnId,
+    undefined,
+  );
+  assert.equal(
+    applyOperation(switched, { type: "group", ids: ["c", "a"], title: "group" })
+      .returnId,
+    undefined,
+  );
+  assert.equal(
+    applyOperation(switched, { type: "group", ids: ["a", "c"], title: "group" })
+      .returnId,
+    undefined,
+  );
+  const back = applyOperation(switched, { type: "focus", id: "a" });
+  assert.equal(back.contextEnabled, false);
+  assert.equal(back.focusId, "a");
+});

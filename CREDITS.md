@@ -22,7 +22,7 @@ The early design survey considered several approaches to editing chat context.
 - [Conversations in Space](https://arxiv.org/abs/2605.15848) for observations about how people interpret context across branches.
 - [BranchBoard](https://github.com/sidorovrv/BranchBoard) for using graph connections to select context.
 - [VoiceTree](https://github.com/voicetreelab/voicetree) for navigating a conversation spatially.
-- [CaudalFlow](https://github.com/caudal-labs/caudalflow) for exposing canvas state to an agent.
+- [CaudalFlow](https://github.com/caudal-labs/caudalflow) for exposing canvas state to an agent and finding a discussion across a large canvas.
 - [Git Context Controller](https://github.com/faugustdev/git-context-controller) for checkpoints in a discussion.
 
 These references informed the interaction design. The focus controls and context selection logic were implemented in Branchline without copying code or media from the surveyed projects. Codex is a product of OpenAI. Branchline is independently maintained.

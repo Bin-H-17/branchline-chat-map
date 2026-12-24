@@ -60,8 +60,29 @@ test("editor color themes persist and style the full canvas in wide and narrow p
       `${theme}: ${contrast.join(", ")}`,
     ).toBeTruthy();
     if (theme === "solarized-light") {
-      await page.locator('[data-id="demo-4"] .discuss').click();
-      await expect(page.locator('[data-id="demo-4"] .current-topic')).toBeVisible();
+      await page.locator('[data-id="demo-3"] .discuss').click();
+      await expect(
+        page.locator('[data-id="demo-3"] .current-topic'),
+      ).toBeVisible();
+      const finder = page.getByRole("dialog", { name: "查找话题" });
+      await page.getByRole("button", { name: "查找话题" }).click();
+      await finder.getByRole("textbox").fill("探索");
+      await finder.getByRole("button", { name: /从这里聊 · 继续探索/ }).click();
+      await expect(
+        page.locator('[data-id="demo-4"] .current-topic'),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /返回话题 · 稳定/ }),
+      ).toBeVisible();
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: /返回话题 · 稳定/ }),
+      ).toBeVisible();
+      await expect(page.locator(".inspector")).toHaveCount(0);
+      await page.getByRole("button", { name: "查找话题" }).click();
+      await expect(finder.getByRole("textbox")).toBeFocused();
+      await page.screenshot({ path: "artifacts/qa/nav-finder.png" });
+      await finder.getByRole("textbox").press("Escape");
       // Let the focus animation finish before framing the full graph.
       await page.waitForTimeout(500);
       await page.locator(".react-flow__controls-fitview").click();

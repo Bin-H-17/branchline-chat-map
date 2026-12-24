@@ -15,7 +15,7 @@ import { readCodexPublicHistory } from "./codex-history";
 export const UI_URI = "ui://branchline/map.html";
 export function createMcp(store: Store, html: string) {
   const server = new McpServer(
-    { name: "Branchline", version: "0.2.0" },
+    { name: "Branchline", version: "0.3.0" },
     { maxToolInputElements: 100000 },
   );
   registerAppResource(server, "Branchline map", UI_URI, {}, async () => ({

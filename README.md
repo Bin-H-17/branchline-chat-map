@@ -2,20 +2,24 @@
 
 [简体中文](README.zh-CN.md)
 
-An editable conversation map for Codex. Each chat turn becomes a node in the side panel. Link a source, revise a decision, or pick the part of the map Codex should read on its next turn.
+Branchline maps a Codex chat in its side panel. Follow a question down a branch, bring back a conclusion and pick up the original discussion. Each chat has its own editable map.
 
 ![A sample conversation with five topics, a design note and links in the Solarized Light theme](artifacts/screenshots/solarized-light.png)
 
 ## Try it in a chat
 
 1. Install Node.js 22.13 or later and a Codex desktop version with plugin panels and hooks. The desktop integration has been tested on Windows. The panel UI is in Chinese.
-2. Download `branchline-0.2.0-plugin.zip` from the [release](https://github.com/Bin-H-17/branchline-chat-map/releases/tag/v0.2.0) and extract it to a folder you plan to keep. Run `node Install.mjs` there, or double-click `Install.cmd` on Windows.
+2. Download `branchline-0.3.0-plugin.zip` from the [release](https://github.com/Bin-H-17/branchline-chat-map/releases/tag/v0.3.0) and extract it to a folder you plan to keep. Run `node Install.mjs` there, or double-click `Install.cmd` on Windows.
 3. Under **Settings → Hooks** in Codex (or `/hooks` in the CLI), review and trust the three Branchline hooks to enable automatic capture. They record a submitted prompt, save the final reply and mark interrupted turns. Reopen Codex to load the plugin.
 4. In a chat, ask Codex to “Sync this chat to Branchline and open its map.” Click a node to see the exchange behind it. Ask a follow-up and watch a new node appear.
 
 For example, add a note with a spending limit, enable **下一轮带入图谱** (include map on the next turn), then ask Codex for the limit. Change the amount in the note before asking again.
 
 ## Working with the map
+
+Suppose you are comparing headphones. You leave noise cancellation to work out a budget. Two questions later, **返回** takes you back to noise cancellation. Click it again to resume the latest budget discussion.
+
+Use the magnifying glass to search titles and summaries in this map. Parent titles help distinguish similar results. Click a title to inspect it or **从这里聊** to change the focus. Each map remembers the last topic you left, even after you reopen the panel.
 
 Click a node to inspect it. Drag it to arrange the canvas. Choose **从这里聊** to continue from that point in the same chat. The next captured question branches from there. Use **切换分支** to retrace the discussion or visit a child. **全图** returns to the whole map.
 

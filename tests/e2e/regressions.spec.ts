@@ -4,6 +4,123 @@ import { resolve } from "node:path";
 import { Store } from "../../server/store";
 import { seedDemo } from "../../server/demo";
 import { dispatch } from "../../server/service";
+import { compileContext } from "../../shared/model";
+
+test("find a distant topic without changing context, jump, return and check the host payload", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    const app = h.app;
+    const board = () => h.store.get(h.initial.id);
+    const latest = () =>
+      h.delivered.filter((m) => m.method === "ui/update-model-context").at(-1)
+        ?.params.content[0]?.text;
+    const sentIds = () =>
+      JSON.parse(latest().slice(latest().indexOf('{"schema":')))
+        .nodes.map((node: { id: string }) => node.id)
+        .sort();
+    const search = app.getByRole("button", { name: "查找话题" });
+    const finder = app.getByRole("dialog", { name: "查找话题" });
+    const query = finder.getByRole("textbox");
+    await app.locator('[data-id="demo-3"] .discuss').click();
+    await app.getByRole("button", { name: "下一轮上下文" }).click();
+    await app
+      .getByRole("button", { name: "附到当前聊天", exact: true })
+      .click();
+    await expect.poll(latest).toContain(compileContext(board()).text);
+    const original = board();
+    await page.setViewportSize({ width: 390, height: 820 });
+    await search.click();
+    await expect(query).toBeFocused();
+    await query.fill("不存在的题目");
+    await expect(finder.getByText(/没有匹配/)).toBeVisible();
+    await query.fill("原始对话");
+    await finder.getByRole("button", { name: /查看 · 继续探索/ }).click();
+    await expect(finder).toHaveCount(0);
+    expect(board().revision).toBe(original.revision);
+    expect(board().focusId).toBe("demo-3");
+    await search.click();
+    await query.fill("继续探索");
+    await finder.getByRole("button", { name: /从这里聊 · 继续探索/ }).click();
+    await expect.poll(() => board().focusId).toBe("demo-4");
+    await expect.poll(latest).toContain(compileContext(board()).text);
+    expect(latest()).not.toContain("demo-3");
+    expect(sentIds()).toEqual([
+      "demo-0",
+      "demo-2",
+      "demo-4",
+      "demo-file",
+      "demo-link",
+    ]);
+    const back = app.getByRole("button", { name: /返回话题 · 稳定/ });
+    await expect(back).toBeVisible();
+    expect(
+      await app
+        .locator("html")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await back.click();
+    await expect.poll(() => board().focusId).toBe("demo-3");
+    await expect.poll(latest).toContain(compileContext(board()).text);
+    expect(latest()).not.toContain("demo-4");
+    expect(sentIds()).toEqual(["demo-0", "demo-1", "demo-3"]);
+    expect(board().edges).toEqual(original.edges);
+    await expect(
+      app.getByRole("button", { name: /返回话题 · 继续探索/ }),
+    ).toBeVisible();
+    await search.click();
+    await query.fill("预算草稿");
+    await h.hostOpen(h.other);
+    await expect(finder).toHaveCount(0);
+    await expect(app.getByRole("button", { name: /返回话题/ })).toHaveCount(0);
+    await search.click();
+    await expect(query).toHaveValue("");
+    await query.press("Escape");
+    await expect(finder).toHaveCount(0);
+  } finally {
+    h.store.close();
+  }
+});
+
+test("the finder distinguishes duplicate titles, excluded nodes and a failed switch", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    const app = h.app;
+    const change = (operation: object) =>
+      h.store.mutate(h.initial.id, h.store.revision(h.initial.id), operation);
+    change({ type: "focus", id: "demo-3" });
+    for (const id of ["demo-3", "demo-4"])
+      change({ type: "edit", id, patch: { title: "两种方案" } });
+    await h.hostOpen(
+      change({ type: "edit", id: "demo-3", patch: { included: false } }),
+    );
+    await expect(app.locator(".branch-anchor")).toContainText("两种方案");
+    await app.getByRole("button", { name: "查找话题" }).click();
+    const finder = app.getByRole("dialog", { name: "查找话题" });
+    await finder.getByRole("textbox").fill("两种 方案");
+    await expect(finder.locator(".finder-row")).toHaveCount(2);
+    await expect(finder.getByText("当前 · 已排除")).toBeVisible();
+    await expect(
+      finder.getByRole("button", { name: /查看 · 两种方案 · 4/ }),
+    ).toContainText("形态");
+    await expect(
+      finder.getByRole("button", { name: /查看 · 两种方案 · 5/ }),
+    ).toContainText("上下文");
+    h.conflictOnce("focus");
+    await finder
+      .getByRole("button", { name: /从这里聊 · 两种方案 · 5/ })
+      .click();
+    await expect(app.getByRole("alert")).toBeVisible();
+    const current = h.store.get(h.initial.id);
+    expect(current.focusId).toBe("demo-3");
+    expect(current.returnId).toBeUndefined();
+  } finally {
+    h.store.close();
+  }
+});
 
 test("choose a branch, bring back one summary and retrace it in the same panel", async ({page}) => {
   const h = await mount(page);
