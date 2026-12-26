@@ -25,7 +25,11 @@ Download `Demo.html` above and open it in a browser. The demo runs offline. Refr
 
 **Explore.** Click a node to inspect the exchange. Drag a card to arrange the canvas. The magnifying glass searches titles and summaries. Choose **从这里聊** to change the focus, **切换分支** to jump to a sibling, parent or child, and **全图** to restore the full map.
 
-**Edit.** A focused branch includes the current topic, its upstream discussion and direct references. Use **想法** to add a constraint to the topic. To borrow a finding from another branch, open its node and choose **把摘要引用到当前分支**. The reference follows the saved summary. Your edits to titles or summaries take precedence over automatic updates. A single turn with an agent summary defaults to summary only. Clear **仅带摘要** to include excerpts again on the active path.
+**Edit.** A focused branch includes the current topic, its upstream discussion and direct references. Use **想法** to add a constraint. To borrow a finding from another branch, open its node and choose **把摘要引用到当前分支**.
+
+**Share or separate.** Editing a shared budget node updates the summary that both plans reference. Give each plan its own node to compare different limits. If an old answer still appears in the preview, go back to the fork before asking again. [See the same question on two branches.](docs/ACCEPTANCE.md#同题切换方案)
+
+**Summaries.** Your edits to titles or summaries take precedence over automatic updates. A single turn with an agent summary defaults to summary only. Clear **仅带摘要** to include excerpts again on the active path.
 
 **Preview.** Click **下一轮** to inspect the selected summaries, excerpts and references. Click an entry to edit it. Saving takes you back to the preview. A new turn uses the latest saved map at submission. The panel flags any omissions or shortened fields.
 

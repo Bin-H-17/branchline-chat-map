@@ -119,6 +119,39 @@ test("a reference to a different branch carries its summary, never its source tu
   assert.doesNotMatch(compileContext(board).text, /reviewed finding/);
 });
 
+test("a budget edit follows a shared reference but leaves a separate alternative intact", () => {
+  for (const shared of [true, false]) {
+    const board = freshBoard("alternatives");
+    board.nodes.push(
+      freshNode("a", "Plan A"),
+      freshNode("b", "Plan B"),
+      { ...freshNode("cost-a", "Budget"), summary: "217" },
+      { ...freshNode("cost-b", "Budget"), summary: "217" },
+    );
+    board.edges.push(
+      { id: "ra", source: "a", target: "cost-a", kind: "reference" },
+      {
+        id: "rb",
+        source: "b",
+        target: shared ? "cost-a" : "cost-b",
+        kind: "reference",
+      },
+    );
+    board.focusId = "a";
+    const edited = applyOperation(board, {
+      type: "edit",
+      id: "cost-a",
+      patch: { summary: "463" },
+    });
+    const other = applyOperation(edited, { type: "focus", id: "b" });
+    const preview = compileContext(other);
+    assert.deepEqual(preview.nodeIds, ["b", shared ? "cost-a" : "cost-b"]);
+    assert.equal(preview.entries[1].summary, shared ? "463" : "217");
+    const back = applyOperation(other, { type: "back", id: "a" });
+    assert.equal(compileContext(back).entries[1].summary, "463");
+  }
+});
+
 test("a nearby citation beats distant ancestors and follows only included sources", () => {
   const board = freshBoard("long");
   for (let i = 0; i <= 12; ++i) {
