@@ -227,7 +227,7 @@ test("hooks capture immediately, complete idempotently and inject correct persis
     let b = s.get(id);
     assert.equal(b.nodes.length, 1);
     assert.equal(b.turns[0].status, "running");
-    assert.equal(b.lastInjectedRevision, b.revision);
+    assert.equal(b.lastInjectedRevision, 0);
     assert(
       out.hookSpecificOutput.additionalContext.includes(
         `revision ${b.revision}`,

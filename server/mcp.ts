@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/ext-apps/server";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { compileContext, ID, selectedIds, summaryOnlyFor, upstreamIds } from "../shared/model";
+import { compileContext, ID } from "../shared/model";
 import { dispatch, Command } from "./service";
 import { Store, stableId } from "./store";
 import { readCodexPublicHistory } from "./codex-history";
@@ -15,7 +15,7 @@ import { readCodexPublicHistory } from "./codex-history";
 export const UI_URI = "ui://branchline/map.html";
 export function createMcp(store: Store, html: string) {
   const server = new McpServer(
-    { name: "Branchline", version: "0.3.0" },
+    { name: "Branchline", version: "0.4.0" },
     { maxToolInputElements: 100000 },
   );
   registerAppResource(server, "Branchline map", UI_URI, {}, async () => ({
@@ -131,12 +131,14 @@ export function createMcp(store: Store, html: string) {
     async ({ boardId }) => {
       const board = store.get(boardId);
       return {
-        content: [{
-          type: "text",
-          text: board.contextEnabled
-            ? compileContext(board).text
-            : "Graph context is switched off for this map. No graph content returned. The user can turn it on in the Branchline panel.",
-        }],
+        content: [
+          {
+            type: "text",
+            text: board.contextEnabled
+              ? compileContext(board).text
+              : "Graph context is switched off for this map. No graph content returned. The user can turn it on in the Branchline panel.",
+          },
+        ],
       };
     },
   );
@@ -159,9 +161,14 @@ export function createMcp(store: Store, html: string) {
             },
           ],
         };
-      const upstream = upstreamIds(board);
       const n = board.nodes.find((n) => n.id === nodeId);
-      if (!n || !selectedIds(board, upstream).has(nodeId) || summaryOnlyFor(n, upstream))
+      if (
+        !n?.included ||
+        (!store.offeredFile(board, nodeId) &&
+          !compileContext(board).entries.some(
+            (e) => e.id === nodeId && e.attachment,
+          ))
+      )
         throw Error("此节点不在当前上下文的选择范围内");
       if (!n?.attachment) throw Error("此节点没有存储的附件");
       const a = n.attachment;
@@ -189,8 +196,16 @@ export function createMcp(store: Store, html: string) {
       inputSchema: {
         boardId: ID,
         nodeId: ID,
-        title: z.string().min(1).max(160),
-        summary: z.string().max(6000),
+        promptCount: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            "Use the prompt count supplied by the hook for this input.",
+          ),
+        title: z.string().trim().min(1).max(160),
+        summary: z.string().trim().min(1).max(6000),
       },
       annotations: {
         readOnlyHint: false,
@@ -198,8 +213,8 @@ export function createMcp(store: Store, html: string) {
         openWorldHint: false,
       },
     },
-    async ({ boardId, nodeId, title, summary }) => {
-      const r = store.reflect(boardId, nodeId, title, summary);
+    async ({ boardId, nodeId, title, summary, promptCount }) => {
+      const r = store.reflect(boardId, nodeId, title, summary, promptCount);
       return {
         content: [
           {

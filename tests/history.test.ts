@@ -227,6 +227,28 @@ test("older history backfill keeps chronological order without backwards automat
   }
 });
 
+test("a full snapshot with a new correction can reopen a completed turn", () => {
+  const s = makeStore();
+  try {
+    const initial = fixture();
+    initial.turns[0].messages = initial.turns[0].messages.slice(0, 2);
+    const b = s.syncPublicHistory(initial, null).board;
+    s.reflect(b.id, b.nodes[0].id, "old", "200", 1);
+    initial.turns[0].messages.push({
+      id: "u2",
+      role: "user",
+      text: "correct to 300",
+    });
+    initial.turns[0].status = "running";
+    const after = s.syncPublicHistory(initial, s.revision(b.id)).board;
+    assert.equal(after.turns[0].status, "running");
+    assert.match(after.turns[0].prompt, /correct to 300/);
+    assert.doesNotMatch(after.nodes[0].summary, /200/);
+  } finally {
+    s.close();
+  }
+});
+
 test("stale completed snapshots cannot finish newer steering; partial snapshots cannot reorder messages", () => {
   const s = makeStore();
   try {

@@ -10,9 +10,13 @@ Trusting the plugin's hooks in Codex enables capture of user messages and final 
 
 ## Data shared with Codex
 
-Each graph has a context switch. While it is on, the prompt hook sends selected graph content to the current chat. The attachment tool checks the switch and node selection on each request. Turning the switch off stops future graph input. Previously sent content remains in the chat history.
+Each graph has a context switch. While it is on, the prompt hook sends selected graph content to the current chat. The attachment tool checks the switch and accepts files in the current selection or the prompt hook’s file list for this exact map revision. A revision change invalidates the prior list. Turning the switch off stops future graph input. Previously sent content remains in the chat history.
 
-Treat text from nodes, files and links as user-supplied reference material. Branchline stores URLs as references and attachments as data, up to 1 MB per file. Graph text can include previews of selected text attachments. Reading a full attachment through the tool returns its contents to the agent.
+A manual panel attachment can share a selection with another chat. Review the destination before attaching. Treat text from nodes, files and links as user-supplied reference material. Branchline stores URLs as references and attachments as data, up to 1 MB per file. Graph text can include previews of selected text attachments. Reading a full attachment through the tool returns its contents to the agent.
+
+## Offline demo
+
+`Demo.html` runs a sample map in memory with a separate adapter. It does not open the local database, connect to Codex or send messages. Reloading discards changes.
 
 ## Local connections
 

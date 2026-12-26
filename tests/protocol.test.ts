@@ -5,11 +5,80 @@ import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Store } from "../server/store";
+import { Store, stableId } from "../server/store";
+import { runHook } from "../server/hooks";
 import { previewApp } from "../server/preview";
-import { freshNode } from "../shared/model";
+import { freshNode, freshBoard, compileContext } from "../shared/model";
 
 mkdirSync(".tmp/tests", { recursive: true });
+test("a file offered by the hook stays readable for this revision even if capture fills the budget", async () => {
+  const dir = mkdtempSync(resolve(".tmp/tests/file-"));
+  const store = new Store(dir);
+  const client = new Client({ name: "same-revision", version: "1" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [resolve("dist/server.cjs")],
+    env: { BRANCHLINE_DATA_DIR: dir },
+    stderr: "pipe",
+  });
+  try {
+    const b = freshBoard(stableId("b", "file-chat"));
+    for (let i = 0; i < 10; i++) {
+      const n = freshNode(String(i), "topic", i ? "note" : "file");
+      n.summary = "L" + i + "长".repeat(1566);
+      if (!i)
+        n.attachment = {
+          mime: "text/plain",
+          base64: Buffer.from("source text").toString("base64"),
+        };
+      b.nodes.push(n);
+      if (i)
+        b.edges.push({
+          id: "e" + i,
+          source: String(i - 1),
+          target: n.id,
+          kind: "context",
+        });
+      b.focusId = n.id;
+    }
+    const preview = compileContext(store.save(b));
+    assert.match(preview.text, /branchline_attachment/);
+    const delivered = runHook(
+      {
+        hook_event_name: "UserPromptSubmit",
+        session_id: "file-chat",
+        turn_id: "check",
+        prompt: "CHECK",
+      },
+      store,
+    ).hookSpecificOutput!.additionalContext;
+    assert.ok(delivered.endsWith(preview.text));
+    const after = store.get(b.id);
+    assert.equal(
+      compileContext(after).entries.some((e) => e.attachment),
+      false,
+    );
+    await client.connect(transport);
+    const read = () =>
+      client.callTool({
+        name: "branchline_attachment",
+        arguments: { boardId: b.id, nodeId: "0" },
+      });
+    const result = await read();
+    assert.equal((result.content as any)[0].resource?.text, "source text");
+    store.mutate(b.id, after.revision, {
+      type: "edit",
+      id: "0",
+      patch: { included: false },
+    });
+    assert.equal((await read()).isError, true);
+  } finally {
+    await client.close();
+    await transport.close();
+    store.close();
+  }
+});
+
 test("MCP native panel metadata, resource, UI tools and validation work over real stdio", async () => {
   const client = new Client({ name: "branchline-test", version: "1.0.0" });
   const transport = new StdioClientTransport({
@@ -87,15 +156,18 @@ test("MCP native panel metadata, resource, UI tools and validation work over rea
     assert(
       Array.isArray(JSON.parse((enabledContext.content as any)[0].text).nodes),
     );
-    const readFile = () => client.callTool({
-      name: "branchline_attachment",
-      arguments: { boardId: board.id, nodeId: privateNode.id },
-    });
+    const readFile = () =>
+      client.callTool({
+        name: "branchline_attachment",
+        arguments: { boardId: board.id, nodeId: privateNode.id },
+      });
     let revision = (edited._meta as any).branchline.board.revision;
     const mutate = async (operation: Record<string, unknown>) => {
       const result = await client.callTool({
         name: "branchline_ui",
-        arguments: { command: { action: "mutate", id: board.id, revision, operation } },
+        arguments: {
+          command: { action: "mutate", id: board.id, revision, operation },
+        },
       });
       assert(!result.isError);
       revision = (result._meta as any).branchline.board.revision;
@@ -106,9 +178,16 @@ test("MCP native panel metadata, resource, UI tools and validation work over rea
       assert.match((result.content as any)[0].text, /当前上下文/);
     };
     await expectOutsideSelection();
-    await mutate({ type: "edit", id: privateNode.id, patch: { included: true } });
+    await mutate({
+      type: "edit",
+      id: privateNode.id,
+      patch: { included: true },
+    });
     assert.equal(((await readFile()).content as any)[0].type, "resource");
-    await mutate({ type: "add", node: freshNode("another-topic", "Another topic") });
+    await mutate({
+      type: "add",
+      node: freshNode("another-topic", "Another topic"),
+    });
     await mutate({ type: "focus", id: "another-topic" });
     await expectOutsideSelection();
     await client.callTool({

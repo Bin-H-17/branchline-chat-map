@@ -1,41 +1,25 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { createHash } from "node:crypto";
+import { validateReleaseEntries } from "./release-policy.mjs";
 const manifest = JSON.parse(await readFile("release/manifest.json", "utf8"));
 const results = [];
-const blocked =
-  /(^|\/)(node_modules|\.cache|\.tmp|\.branchline|\.local|test-results|playwright-report)(\/|$)|(^|\/)(runtime\.local\.json|auth\.json|credentials\.json|\.env(\..*)?)$|\.(sqlite(-wal|-shm)?|pem|key|log)$/i;
-const signatures = [
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
-  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
-  /\bsk-(?:proj-)?[A-Za-z0-9_-]{40,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /C:[\\/]Users[\\/](?!Public[\\/])[a-zA-Z0-9_.-]+[\\/]/i,
-];
-for (const [name, entry] of Object.entries(manifest.archives)) {
+if (
+  !/^\d+\.\d+\.\d+$/.test(manifest.version) ||
+  Object.keys(manifest.archives).length !== 2
+)
+  throw Error("Invalid release manifest");
+for (const kind of ["source", "plugin"]) {
+  const name = `branchline-${manifest.version}-${kind}.zip`;
+  const entry = manifest.archives[name];
+  if (!entry) throw Error("Missing archive " + name);
   const bytes = await readFile(`release/${name}`);
   if (createHash("sha256").update(bytes).digest("hex") !== entry.sha256)
     throw Error(`Archive digest mismatch: ${name}`);
   const files = unzipSync(bytes);
   if (Object.keys(files).sort().join("\n") !== entry.files.join("\n"))
     throw Error("File manifest mismatch");
-  for (const [path, data] of Object.entries(files)) {
-    if (
-      blocked.test(path) ||
-      path.includes("../") ||
-      path.startsWith("/") ||
-      path.includes("docs/research")
-    )
-      throw Error(`Private or unsafe path: ${path}`);
-    if (!path.endsWith(".png")) {
-      const text = new TextDecoder().decode(data);
-      for (const pattern of signatures)
-        if (pattern.test(text))
-          throw Error(
-            `Potential credential or private machine path in ${path}; value redacted`,
-          );
-    }
-  }
+  validateReleaseEntries(files, kind);
   results.push({
     archive: name,
     files: Object.keys(files).length,

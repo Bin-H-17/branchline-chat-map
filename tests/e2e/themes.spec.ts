@@ -88,7 +88,7 @@ test("editor color themes persist and style the full canvas in wide and narrow p
       await page.locator(".react-flow__controls-fitview").click();
       await page.waitForTimeout(450);
     }
-    await page.screenshot({ path: `artifacts/screenshots/${theme}.png` });
+    await page.screenshot({ path: `artifacts/qa/theme-${theme}.png` });
     if (theme === "solarized-light") {
       await page.getByRole("button", { name: "恢复全局上下文" }).click();
       await expect(page.locator(".branch-anchor")).toHaveCount(0);

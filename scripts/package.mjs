@@ -1,55 +1,44 @@
-import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
-import { join, dirname, resolve, relative } from "node:path";
+import { lstat, readFile, writeFile, mkdir } from "node:fs/promises";
+import { join, dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
 import { existsSync } from "node:fs";
-import { validateReleaseEntries } from "./release-policy.mjs";
+import {
+  validateReleaseEntries,
+  pluginInputs,
+  sourcePaths,
+  catalogPath,
+} from "./release-policy.mjs";
 import { generateNotices } from "./third-party-notices.mjs";
 
+async function checkPath(file) {
+  let current = ".";
+  for (const part of file.split("/")) {
+    current = join(current, part);
+    if ((await lstat(current)).isSymbolicLink())
+      throw Error("Symlinks are excluded from release");
+  }
+}
 const version = JSON.parse(await readFile("package.json", "utf8")).version;
 const root = resolve("."),
   release = join(root, "release"),
   market = join(release, `branchline-${version}`);
-async function walk(path) {
-  const result = [];
-  for (const e of await readdir(path, { withFileTypes: true })) {
-    if (e.isSymbolicLink()) throw Error("Symlinks are excluded from release");
-    const p = join(path, e.name);
-    if (e.isDirectory()) result.push(...(await walk(p)));
-    else result.push(p);
-  }
-  return result;
-}
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Invalid package version");
+const inputs = new Set([
+  ...sourcePaths,
+  ...pluginInputs.map(([, from]) => from),
+]);
+for (const f of inputs)
+  if (f !== "THIRD_PARTY_NOTICES.txt" || existsSync(f)) await checkPath(f);
 await writeFile("THIRD_PARTY_NOTICES.txt", await generateNotices());
-const pluginFiles = {};
-const add = async (path, from) => {
-  pluginFiles[path] = new Uint8Array(await readFile(from));
-};
-for (const f of await walk("plugin"))
-  await add(
-    `plugins/branchline/${relative("plugin", f).replaceAll("\\", "/")}`,
-    f,
-  );
-for (const file of ["ui.html", "ui.LICENSE.txt", "server.cjs", "server.cjs.LEGAL.txt", "build.json"])
-  await add(`plugins/branchline/dist/${file}`, join("dist", file));
-for (const f of [
-  "README.md",
-  "README.zh-CN.md",
-  "CREDITS.md",
-  "LICENSE",
-  "SECURITY.md",
-  "THIRD_PARTY_NOTICES.txt",
-  "docs/ACCEPTANCE.md",
-  "docs/NATIVE_DESIGN.md",
-  "docs/COLOR_THEMES.md",
-])
-  await add(f, f);
-for (const f of ["LICENSE", "THIRD_PARTY_NOTICES.txt"])
-  await add(`plugins/branchline/${f}`, f);
-await add("Install.ps1", "scripts/install.ps1");
-await add("Install.mjs", "scripts/install.mjs");
-await add("Install.cmd", "scripts/Install.cmd");
-await add("Preview.ps1", "scripts/preview.ps1");
+const data = new Map();
+for (const f of inputs) data.set(f, new Uint8Array(await readFile(f)));
+const sourceFiles = Object.fromEntries(
+  sourcePaths.map((f) => [f, data.get(f)]),
+);
+const pluginFiles = Object.fromEntries(
+  pluginInputs.map(([f, from]) => [f, data.get(from)]),
+);
 const catalog = {
   name: "branchline-local",
   interface: { displayName: "Branchline · 枝序" },
@@ -62,43 +51,17 @@ const catalog = {
     },
   ],
 };
-const catalogPath = ".agents/plugins/marketplace.json";
 pluginFiles[catalogPath] = new TextEncoder().encode(
   JSON.stringify(catalog, null, 2),
 );
-const sourceFiles = {};
-const sourcePaths = [
-  "package.json",
-  "package-lock.json",
-  "tsconfig.json",
-  "playwright.config.ts",
-  ".gitignore",
-  ".prettierignore",
-  "README.md",
-  "README.zh-CN.md",
-  "CREDITS.md",
-  "LICENSE",
-  "SECURITY.md",
-  "THIRD_PARTY_NOTICES.txt",
-  "docs/NATIVE_DESIGN.md",
-  "docs/ACCEPTANCE.md",
-  "docs/COLOR_THEMES.md",
-];
-for (const dir of ["src", "server", "shared", "tests", "scripts", "plugin"])
-  sourcePaths.push(...(await walk(dir)));
-for (const f of sourcePaths)
-  sourceFiles[f.replaceAll("\\", "/")] = new Uint8Array(await readFile(f));
-// Public example generated from the preview fixture.
-const screenshot = "artifacts/screenshots/solarized-light.png";
-sourceFiles[screenshot] = new Uint8Array(await readFile(screenshot));
-pluginFiles[screenshot] = sourceFiles[screenshot];
 await mkdir(release, { recursive: true });
-// Fail before publishing either ZIP, even when a private file hides inside src/.
-validateReleaseEntries(pluginFiles);
-validateReleaseEntries(sourceFiles);
+validateReleaseEntries(pluginFiles, "plugin");
+validateReleaseEntries(sourceFiles, "source");
 // Validate both payloads before touching the installable directory as well.
 // Never copy arbitrary workspace files into an already installed marketplace.
-const installed = existsSync(join(market, "plugins/branchline/runtime.local.json"));
+const installed = existsSync(
+  join(market, "plugins/branchline/runtime.local.json"),
+);
 if (!installed) {
   for (const [path, data] of Object.entries(pluginFiles)) {
     const target = join(market, path);

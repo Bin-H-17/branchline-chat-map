@@ -1,8 +1,12 @@
 node_modules/
+__pycache__/
+*.pyc
 dist/
 release/
 .branchline/
 .branchline-preview/
+.codex/
+.aws/
 .cache/
 .tmp/
 .env
@@ -16,9 +20,9 @@ credentials.json
 test-results/
 playwright-report/
 coverage/
-artifacts/private/
-docs/research/
-docs/IMPLEMENTATION.md
+**/artifacts/private/
+**/docs/research/
+**/docs/IMPLEMENTATION.md
 RESEARCH_REPORT.md
 PROJECT_LOG.md
 .local/
@@ -27,6 +31,6 @@ runtime.local.json
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-artifacts/qa
-artifacts/screenshots/*
-!artifacts/screenshots/solarized-light.png
+**/artifacts/qa/
+**/artifacts/screenshots/*
+!/artifacts/screenshots/solarized-light.png

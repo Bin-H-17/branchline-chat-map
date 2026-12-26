@@ -16,6 +16,7 @@ import {
   freshBoard,
   freshNode,
   LIMITS,
+  prefersSummary,
   validateBoard,
 } from "../shared/model";
 
@@ -72,6 +73,9 @@ export class Store {
           );
           this.db.exec(
             "CREATE TABLE IF NOT EXISTS public_messages (board_id TEXT NOT NULL, turn_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(board_id,turn_id));",
+          );
+          this.db.exec(
+            "CREATE TABLE IF NOT EXISTS offered_files (board_id TEXT PRIMARY KEY REFERENCES boards(id), revision INTEGER NOT NULL, node_ids TEXT NOT NULL);",
           );
           break;
         } catch (error) {
@@ -222,17 +226,31 @@ export class Store {
       }),
     );
   }
-  reflect(id: string, nodeId: string, title: string, summary: string) {
+  reflect(
+    id: string,
+    nodeId: string,
+    title: string,
+    summary: string,
+    promptCount?: number,
+  ) {
     return this.transaction(() => {
       const b = this.get(id),
         n = b.nodes.find((n) => n.id === nodeId);
       if (!n) throw Error("节点不存在");
       if (
         n.locked ||
+        !summary.trim() ||
+        !title.trim() ||
         n.kind !== "conversation" ||
-        !["capture", "agent"].includes(n.origin)
+        !["capture", "agent"].includes(n.origin) ||
+        n.turnIds.length !== 1
       )
         return { board: b, skipped: true };
+      const count = this.messages(b, n.turnIds[0]).filter(
+        (m) => m.role === "user",
+      ).length;
+      // Old clients can still summarize an unambiguous single prompt.
+      if ((promptCount ?? 1) !== count) return { board: b, skipped: true };
       n.title = title;
       n.summary = summary;
       n.origin = "agent";
@@ -270,8 +288,43 @@ export class Store {
         : []),
     ];
   }
-  private saveMessages(b: Board, turnId: string, messages: StoredMessage[]) {
+  private saveMessages(
+    b: Board,
+    turnId: string,
+    messages: StoredMessage[],
+    newUserInput: boolean,
+  ) {
     const turn = b.turns.find((t) => t.id === turnId)!;
+    if (newUserInput) {
+      const node = b.nodes.find((n) => n.turnIds.includes(turnId));
+      if (
+        node?.origin === "capture" &&
+        !node.locked &&
+        node.turnIds.length === 1 &&
+        messages.filter((m) => m.role === "user").length > 1
+      )
+        node.title = "本轮有补充";
+      // A correction can arrive after reflect, including through history sync.
+      // Preserve explicit privacy settings and human edits across this gap.
+      if (
+        node?.origin === "agent" &&
+        !node.locked &&
+        node.turnIds.length === 1
+      ) {
+        // Imported conversations can contain embedded sources. Never unmask
+        // those sources while waiting for an updated summary.
+        if (
+          prefersSummary(node) &&
+          (node.attachment || node.url || node.fileName || node.content)
+        )
+          node.summaryOnly = true;
+        node.title = "本轮有补充";
+        node.summary = node.summaryOnly ? "等待更新摘要" : "";
+        node.origin = "capture";
+      }
+    }
+    delete turn.promptStart;
+    delete turn.answerStart;
     Object.assign(turn, projectMessages(messages));
     this.db
       .prepare(
@@ -324,9 +377,13 @@ export class Store {
     }
     // Siblings in another subtree can occupy the same column and row.
     // Probe free slots without displacing nodes the user has arranged.
-    while (n.y > 99000 || b.nodes.some(
-      other => Math.abs(other.x - n.x) < 270 && Math.abs(other.y - n.y) < 170,
-    )) {
+    while (
+      n.y > 99000 ||
+      b.nodes.some(
+        (other) =>
+          Math.abs(other.x - n.x) < 270 && Math.abs(other.y - n.y) < 170,
+      )
+    ) {
       n.y += 190;
       if (n.y > 99000) {
         n.y = 80;
@@ -426,7 +483,10 @@ export class Store {
         const messages = mergePublicMessages(previous, entry.messages);
         if (JSON.stringify(previous) !== JSON.stringify(messages))
           messagesChanged = true;
-        this.saveMessages(b, turn.id, messages);
+        const userCount = (items: StoredMessage[]) =>
+          items.filter((m) => m.role === "user").length;
+        const hasNewPrompt = userCount(messages) > userCount(previous);
+        this.saveMessages(b, turn.id, messages, hasNewPrompt);
         const incomingIds = new Set(entry.messages.map((m) => m.id));
         const hasLaterMessages = messages.some(
           (m) => m.source !== "history" || !incomingIds.has(m.id),
@@ -434,7 +494,9 @@ export class Store {
         // An old completed snapshot must not finish newer, unanswered steering.
         if (
           !hasLaterMessages &&
-          (turn.status !== "complete" || entry.status === "complete")
+          (hasNewPrompt ||
+            turn.status !== "complete" ||
+            entry.status === "complete")
         )
           turn.status = entry.status;
         count += entry.messages.length;
@@ -449,25 +511,61 @@ export class Store {
       return { board: b, publicMessageCount: count };
     });
   }
-  capture(event: {
-    session_id: string;
-    turn_id: string;
-    hook_event_name: string;
-    prompt?: string;
-    last_assistant_message?: string | null;
-  }) {
+  capture(
+    event: {
+      session_id: string;
+      turn_id: string;
+      hook_event_name: string;
+      prompt?: string;
+      last_assistant_message?: string | null;
+    },
+    prepareHandoff = false,
+  ) {
     return this.transaction(() => {
       const id = stableId("b", event.session_id),
         turnId = stableId("t", event.turn_id);
       const b = this.has(id) ? this.get(id) : freshBoard(id);
       let turn = b.turns.find((t) => t.id === turnId);
+      const existing = turn ? this.messages(b, turnId) : [];
+      const replay = existing.some(
+        (m) => m.role === "user" && m.text === event.prompt,
+      );
+      // Freeze the same revision the panel can preview, before spending any
+      // space on the incoming prompt. The host already supplies that prompt.
+      const handoff =
+        prepareHandoff &&
+        b.contextEnabled &&
+        event.hook_event_name === "UserPromptSubmit"
+          ? compileContext(
+              turn
+                ? {
+                    ...b,
+                    nodes: b.nodes.map((n) =>
+                      !n.locked &&
+                      n.origin !== "user" &&
+                      !(replay && prefersSummary(n)) &&
+                      n.turnIds.length === 1 &&
+                      n.turnIds[0] === turnId
+                        ? {
+                            ...n,
+                            title: "本轮讨论",
+                            summary: "",
+                            turnIds: [],
+                            summaryOnly: true,
+                          }
+                        : n,
+                    ),
+                  }
+                : b,
+            )
+          : null;
       const before = JSON.stringify(b);
       if (
         event.hook_event_name === "UserPromptSubmit" ||
         (event.hook_event_name === "Stop" && event.last_assistant_message)
       ) {
         turn = this.ensureTurn(b, event.turn_id, event.prompt);
-        const messages = this.messages(b, turnId);
+        const messages = existing;
         const role =
           event.hook_event_name === "UserPromptSubmit" ? "user" : "assistant";
         const text =
@@ -481,10 +579,9 @@ export class Store {
             text,
             source: "hook",
           });
-          this.saveMessages(b, turnId, messages);
-          if (role === "user") turn.status = "running";
+          this.saveMessages(b, turnId, messages, role === "user");
+          turn.status = role === "user" ? "running" : "complete";
         }
-        if (role === "assistant") turn.status = "complete";
       } else if (turn && event.hook_event_name === "Stop") {
         turn.status = "complete";
       } else if (
@@ -495,19 +592,43 @@ export class Store {
         turn.status = "interrupted";
       }
       const changed = JSON.stringify(b) !== before;
+      if (handoff) b.lastInjectedRevision = b.revision;
       if (changed) Object.assign(b, this.save(b));
+      else if (handoff)
+        this.db
+          .prepare("UPDATE boards SET body=? WHERE id=?")
+          .run(JSON.stringify(b), id);
+      if (handoff) {
+        // New prompts consume space only after the preview was delivered. Keep
+        // just the IDs offered to that turn. Any graph edit changes the revision.
+        const files = handoff.entries
+          .filter((e) => e.attachment)
+          .map((e) => e.id);
+        if (files.length)
+          this.db
+            .prepare("INSERT OR REPLACE INTO offered_files VALUES(?,?,?)")
+            .run(id, b.revision, JSON.stringify(files));
+        else
+          this.db.prepare("DELETE FROM offered_files WHERE board_id=?").run(id);
+      }
       const node = b.nodes.find((n) => n.turnIds.includes(turnId));
-      return { board: b, nodeId: node?.id };
+      return {
+        board: b,
+        nodeId: node?.id,
+        handoff,
+        promptCount: replay
+          ? undefined
+          : existing.filter((m) => m.role === "user").length,
+      };
     });
   }
-  markInjected(id: string, revision: number) {
-    this.transaction(() => {
-      const b = this.get(id);
-      b.lastInjectedRevision = revision;
-      this.db
-        .prepare("UPDATE boards SET body=? WHERE id=?")
-        .run(JSON.stringify(b), id);
-    });
+  offeredFile(b: Board, nodeId: string) {
+    const row = this.db
+      .prepare(
+        "SELECT node_ids FROM offered_files WHERE board_id=? AND revision=?",
+      )
+      .get(b.id, b.revision) as { node_ids: string } | undefined;
+    return !!row && (JSON.parse(row.node_ids) as string[]).includes(nodeId);
   }
   context(id: string) {
     return compileContext(this.get(id));

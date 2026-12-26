@@ -119,17 +119,30 @@ export function projectMessages(messages: StoredMessage[]) {
     messages.length > 2 ||
     (messages.length === 2 &&
       (messages[0].role !== "user" || messages[1].role !== "assistant"));
-  const project = (role: StoredMessage["role"]) => {
+  const project = (role: StoredMessage["role"], limit: number) => {
     const parts = messages
       .map((m, i) => ({ ...m, ordinal: i + 1 }))
       .filter((m) => m.role === role);
-    const value =
+    const items =
       !numbered && parts.length <= 1
-        ? parts[0]?.text || ""
-        : parts.map((m) => `[消息 ${m.ordinal}]\n${m.text}`).join("\n\n");
+        ? [parts[0]?.text || ""]
+        : parts.map((m) => `[消息 ${m.ordinal}]\n${m.text}`);
+    const value = items.join("\n\n");
     if (value.length > LIMITS.message)
       throw Error("本轮公开内容超出存储上限，未截断或覆盖原文");
-    return value;
+    // Keep the most recent complete messages that fit. If the latest alone
+    // exceeds the excerpt size, the compiler will shorten that message.
+    let start = 0;
+    for (let i = 0; i < items.length - 1 && value.length - start > limit; i++)
+      start += items[i].length + 2;
+    return { value, start: start || undefined };
   };
-  return { prompt: project("user"), answer: project("assistant") };
+  const q = project("user", LIMITS.promptExcerpt);
+  const a = project("assistant", LIMITS.answerExcerpt);
+  return {
+    prompt: q.value,
+    answer: a.value,
+    ...(q.start && { promptStart: q.start }),
+    ...(a.start && { answerStart: a.start }),
+  };
 }

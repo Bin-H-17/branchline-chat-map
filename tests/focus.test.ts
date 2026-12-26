@@ -55,7 +55,7 @@ test("one chat can revisit a fork twice, quote one conclusion and keep the origi
     assert.equal(board.focusId, next.id);
     assert.deepEqual(
       next.payload.nodes.map((n: { id: string }) => n.id),
-      [next.id, b.id, root.id],
+      [b.id, root.id],
     );
     const edited = store.mutate(boardId, board.revision, {
       type: "edit",

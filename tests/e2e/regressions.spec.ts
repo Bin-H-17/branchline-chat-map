@@ -1,10 +1,91 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { resolve } from "node:path";
-import { Store } from "../../server/store";
+import { Store, stableId } from "../../server/store";
+import { runHook } from "../../server/hooks";
 import { seedDemo } from "../../server/demo";
 import { dispatch } from "../../server/service";
 import { compileContext } from "../../shared/model";
+
+test("a narrow panel edits the actual handoff and the next captured leaf stays in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 785 });
+  const h = await mount(page);
+  const session_id = "narrow";
+  const id = stableId("b", session_id);
+  const capture = (turn_id: string, prompt: string) =>
+    runHook(
+      {
+        session_id,
+        turn_id,
+        hook_event_name: "UserPromptSubmit",
+        prompt,
+      },
+      h.store,
+    ).hookSpecificOutput!.additionalContext;
+  const first = stableId("n", "0");
+  try {
+    for (let i = 0; i < 14; i++) {
+      const turn_id = String(i);
+      capture(turn_id, i === 13 ? "原价上限 200 元" : "公开问题 " + i);
+      if (i !== 13)
+        h.store.reflect(
+          id,
+          stableId("n", turn_id),
+          "讨论 " + i,
+          "决定 " + i,
+          1,
+        );
+      runHook(
+        {
+          session_id,
+          turn_id,
+          hook_event_name: "Stop",
+          last_assistant_message: i === 13 ? "旧答复 200 元" : "公开答复 " + i,
+        },
+        h.store,
+      );
+      if (!i)
+        h.store.mutate(id, h.store.revision(id), { type: "focus", id: first });
+    }
+    const before = h.store.get(id);
+    const app = h.app;
+    await h.hostOpen(before);
+    const anchor = app.locator(".branch-anchor");
+    await expect(anchor).toContainText("200 元");
+    const card = (n: string) =>
+      app.locator(`.react-flow__node[data-id="${n}"]`);
+    await expect(card(before.focusId!)).toBeInViewport({ ratio: 1 });
+    await app.locator(".handoff").click();
+    await app.locator(".preview-item.current button").click();
+    const summary = app.getByLabel("节点摘要", { exact: true });
+    await summary.fill("采购上限改为 300 元。");
+    await app.getByLabel("关闭详情", { exact: true }).click();
+    await expect(summary).toHaveValue("采购上限改为 300 元。");
+    await app.getByRole("button", { name: "保存编辑", exact: true }).click();
+    const wire = app.locator(".context-json");
+    await expect(app.locator(".preview-item.current")).toContainText("300 元");
+    await expect(app.locator(".context-list")).not.toContainText("200 元");
+    await expect(wire).not.toContainText("200 元");
+    const next = await wire.textContent();
+    expect(next).toEqual(compileContext(h.store.get(id)).text);
+    const delivered = capture("14", "预算是多少？");
+    expect(delivered.slice(delivered.indexOf('{"schema":'))).toBe(next);
+    const leaf = stableId("n", "14");
+    expect(h.store.get(id).focusId).toBe(leaf);
+    await expect(anchor).toContainText("预算是多少？", { timeout: 8000 });
+    await expect(card(leaf)).toBeInViewport({ ratio: 1 });
+    await expect(app.locator(".preview-meta")).toContainText("15 项");
+    await expect(wire).toContainText("300 元");
+    await expect(wire).not.toContainText("200 元");
+    await h.hostOpen(h.other);
+    await expect(app.locator(".board-name")).toContainText("另一张图谱");
+    await expect(wire).not.toContainText("300 元");
+  } finally {
+    h.store.close();
+  }
+});
 
 test("find a distant topic without changing context, jump, return and check the host payload", async ({
   page,
@@ -66,9 +147,7 @@ test("find a distant topic without changing context, jump, return and check the 
     expect(latest()).not.toContain("demo-4");
     expect(sentIds()).toEqual(["demo-0", "demo-1", "demo-3"]);
     expect(board().edges).toEqual(original.edges);
-    await expect(
-      app.getByRole("button", { name: /返回话题 · 继续探索/ }),
-    ).toBeVisible();
+    await expect(app.getByRole("button", { name: /返回话题/ })).toHaveCount(0);
     await search.click();
     await query.fill("预算草稿");
     await h.hostOpen(h.other);
@@ -122,7 +201,9 @@ test("the finder distinguishes duplicate titles, excluded nodes and a failed swi
   }
 });
 
-test("choose a branch, bring back one summary and retrace it in the same panel", async ({page}) => {
+test("choose a branch, bring back one summary and retrace it in the same panel", async ({
+  page,
+}) => {
   const h = await mount(page);
   try {
     const app = h.app;
@@ -130,30 +211,52 @@ test("choose a branch, bring back one summary and retrace it in the same panel",
     const focus = () => h.store.get(h.initial.id).focusId;
     await app.locator('[data-id="demo-3"] .discuss').click();
     await expect.poll(focus).toBe("demo-3");
-    await expect(app.locator('[data-id="demo-3"] .current-topic')).toBeVisible();
+    await expect(
+      app.locator('[data-id="demo-3"] .current-topic'),
+    ).toBeVisible();
     await where.selectOption("demo-0");
     await expect.poll(focus).toBe("demo-0");
     await where.selectOption("demo-2");
     await expect.poll(focus).toBe("demo-2");
     await app.locator('[data-id="demo-1"] strong').click();
     expect(focus()).toBe("demo-2");
-    await app.getByRole("button", {name:"把摘要引用到当前分支"}).click();
-    await expect(app.getByRole("button", {name:"当前分支已引用摘要"})).toBeDisabled();
-    await app.getByRole("button", {name:"下一轮上下文"}).click();
-    await app.getByText("预览图谱上下文", {exact:true}).click();
-    const data = JSON.parse((await app.locator(".context-json").textContent())!);
-    expect(data.nodes.map((n: {id:string}) => n.id)).toEqual(["demo-2","demo-1","demo-0"]);
+    await app.getByRole("button", { name: "把摘要引用到当前分支" }).click();
+    await expect(
+      app.getByRole("button", { name: "当前分支已引用摘要" }),
+    ).toBeDisabled();
+    await app.getByRole("button", { name: "下一轮上下文" }).click();
+    await app.getByText("预览图谱上下文", { exact: true }).click();
+    const data = JSON.parse(
+      (await app.locator(".context-json").textContent())!,
+    );
+    expect(data.nodes.map((n: { id: string }) => n.id)).toEqual([
+      "demo-2",
+      "demo-1",
+      "demo-0",
+    ]);
     expect(data.nodes[1].summaryOnly).toBe(true);
     expect(data.nodes[1].turns).toHaveLength(0);
-    await app.getByRole("button", {name:"附到当前聊天",exact:true}).click();
-    await expect.poll(() => h.delivered.some(m=>m.params?.content?.[0]?.text?.includes(JSON.stringify(data)))).toBe(true);
-    await app.getByLabel("关闭详情",{exact:true}).click();
-    await page.setViewportSize({width:390,height:820});
+    await app
+      .getByRole("button", { name: "附到当前聊天", exact: true })
+      .click();
+    await expect
+      .poll(() =>
+        h.delivered.some((m) =>
+          m.params?.content?.[0]?.text?.includes(JSON.stringify(data)),
+        ),
+      )
+      .toBe(true);
+    await app.getByLabel("关闭详情", { exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 820 });
     await where.selectOption("demo-4");
     await expect.poll(focus).toBe("demo-4");
     await expect(app.locator(".branch-anchor")).toContainText("继续探索");
-    expect(await app.locator("html").evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true);
-    await app.getByRole("button",{name:"恢复全局上下文"}).click();
+    expect(
+      await app
+        .locator("html")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await app.getByRole("button", { name: "恢复全局上下文" }).click();
     await expect.poll(focus).toBeNull();
   } finally {
     h.store.close();
@@ -389,6 +492,7 @@ for (const operation of ["rename", "group"] as const) {
     const h = await mount(page);
     try {
       if (operation === "rename") {
+        await h.app.getByRole("button", { name: "版本与检查点" }).click();
         await h.app.getByRole("button", { name: "重命名图谱" }).click();
       } else {
         await h.app.locator('[data-id="demo-0"]').click();
@@ -555,10 +659,14 @@ test("context switch clears attached data and stays off across reload, while cap
     expect(h.store.get(h.initial.id).contextEnabled).toBe(false);
     await expect(
       h.app.getByRole("button", { name: "附到当前聊天", exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await expect(
       h.app.getByRole("button", { name: "带图谱新开会话草稿", exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
+    await expect(
+      h.app.locator(".context-list, .context-json, .handoff .count"),
+    ).toHaveCount(0);
+    await expect(h.app.locator(".handoff")).toContainText("回传已关");
     await page.reload();
     await expect(h.app.locator('[data-id="demo-0"]')).toBeVisible();
     await expect

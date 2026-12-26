@@ -1,33 +1,35 @@
 # Branchline Chat Map
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Try the offline demo](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/Demo.html) · [Watch 21 seconds](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [Download the plugin](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-0.4.0-plugin.zip)
 
-Branchline maps a Codex chat in its side panel. Follow a question down a branch, bring back a conclusion and pick up the original discussion. Each chat has its own editable map.
+Branchline puts an editable map beside your Codex chat. Follow a question down a branch, explore a second tangent, then step back to the original discussion. The panel is in Chinese.
 
-![A sample conversation with five topics, a design note and links in the Solarized Light theme](artifacts/screenshots/solarized-light.png)
+![A subway listening test with a budget attached. The panel shows the three entries selected for the next turn.](artifacts/screenshots/solarized-light.png)
 
-## Try it in a chat
+## Try it with a sample conversation
 
-1. Install Node.js 22.13 or later and a Codex desktop version with plugin panels and hooks. The desktop integration has been tested on Windows. The panel UI is in Chinese.
-2. Download `branchline-0.3.0-plugin.zip` from the [release](https://github.com/Bin-H-17/branchline-chat-map/releases/tag/v0.3.0) and extract it to a folder you plan to keep. Run `node Install.mjs` there, or double-click `Install.cmd` on Windows.
-3. Under **Settings → Hooks** in Codex (or `/hooks` in the CLI), review and trust the three Branchline hooks to enable automatic capture. They record a submitted prompt, save the final reply and mark interrupted turns. Reopen Codex to load the plugin.
-4. In a chat, ask Codex to “Sync this chat to Branchline and open its map.” Click a node to see the exchange behind it. Ask a follow-up and watch a new node appear.
+Download `Demo.html` above and open it in a browser. The demo runs offline. Refresh to reset it.
 
-For example, add a note with a spending limit, enable **下一轮带入图谱** (include map on the next turn), then ask Codex for the limit. Change the amount in the note before asking again.
+1. Click **改预算** (edit budget), replace 200 with 300, and save with **保存编辑**. The next-turn preview shows the new limit.
+2. Click **聊跑步** (discuss running). The budget belongs to the subway branch, so it disappears from the preview.
+3. Choose **佩戴稳固性** (fit) under **切换分支**. Click **返回** twice to retrace your steps. Back on the subway branch, the limit is still 300.
 
-## Working with the map
+## Use it in Codex
 
-Suppose you are comparing headphones. You leave noise cancellation to work out a budget. Two questions later, **返回** takes you back to noise cancellation. Click it again to resume the latest budget discussion.
+1. Install Node.js 22.13 or later and a Codex desktop version with plugin panels and hooks. The desktop integration has been tested on Windows.
+2. Extract the plugin ZIP into a folder you plan to keep. Run `node Install.mjs` there, or double-click `Install.cmd` on Windows.
+3. Review the three Branchline hooks in **Settings → Hooks** or use `/hooks` in the CLI. Trusting them enables local capture of prompts, final replies and interruptions in chats using the plugin. Reopen Codex to load it.
+4. Ask Codex to “Sync this chat to Branchline and open its map.” Keep typing in the original chat. Each turn adds a node. Follow-ups within a turn stay together.
 
-Use the magnifying glass to search titles and summaries in this map. Parent titles help distinguish similar results. Click a title to inspect it or **从这里聊** to change the focus. Each map remembers the last topic you left, even after you reopen the panel.
+## Choose what goes into the next turn
 
-Click a node to inspect it. Drag it to arrange the canvas. Choose **从这里聊** to continue from that point in the same chat. The next captured question branches from there. Use **切换分支** to retrace the discussion or visit a child. **全图** returns to the whole map.
+**Explore.** Click a node to inspect the exchange. Drag a card to arrange the canvas. The magnifying glass searches titles and summaries. Choose **从这里聊** to change the focus, **切换分支** to jump to a sibling, parent or child, and **全图** to restore the full map.
 
-With a focus set, Branchline adds the upstream discussion and its direct references. To bring back one finding, open a conversation on another branch and choose **把摘要引用到当前分支**. The reference follows the saved summary. The original turns stay on that branch. Editing a conversation summary locks it against agent updates and turns on **仅带摘要**. Clear that checkbox to include excerpts again on the active path.
+**Edit.** A focused branch includes the current topic, its upstream discussion and direct references. Use **想法** to add a constraint to the topic. To borrow a finding from another branch, open its node and choose **把摘要引用到当前分支**. The reference follows the saved summary. Your edits to titles or summaries take precedence over automatic updates. A single turn with an agent summary defaults to summary only. Clear **仅带摘要** to include excerpts again on the active path.
 
-The preview shows what fits now. The next prompt adds a node and can change the selection. Changing focus affects the map supplement. Codex still has its own chat history.
+**Preview.** Click **下一轮** to inspect the selected summaries, excerpts and references. Click an entry to edit it. Saving takes you back to the preview. A new turn uses the latest saved map at submission. The panel flags any omissions or shortened fields.
 
-Each chat has its own map and context switch. Turning the switch off stops future map input while capture and summaries continue. Earlier messages remain in the chat history. To stop capture, disable the hooks. Checkpoints save graph revisions, and JSON export includes the conversation and attached files.
+Each Codex chat has its own map. Switching off **带入图谱** stops future map input. Earlier messages remain in Codex history and public turns still get recorded. Disable the hooks to stop capture.
 
 ## Storage and upgrades
 
@@ -41,6 +43,7 @@ Uninstall with `codex plugin remove branchline@branchline-local`. The data direc
 npm ci
 npm run build
 npm test
+npm run audit:ignore
 npm run package
 npm run audit:release
 ```
@@ -52,3 +55,5 @@ The plugin and source archives are written to `release/`. For a local preview wi
 ## License
 
 Branchline code is licensed under the [MIT License](LICENSE). Bundled libraries, icons, fonts and palette credits carry their [upstream notices](THIRD_PARTY_NOTICES.txt).
+
+This product includes software developed by the Colorsublime.com.

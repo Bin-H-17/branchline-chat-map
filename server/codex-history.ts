@@ -137,7 +137,7 @@ export async function readCodexPublicHistory(
     });
   try {
     await call("initialize", {
-      clientInfo: { name: "branchline_public_history", version: "0.3.0" },
+      clientInfo: { name: "branchline_public_history", version: "0.4.0" },
       capabilities: { experimentalApi: true },
     });
     child.stdin.write(

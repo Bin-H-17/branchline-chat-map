@@ -12,6 +12,7 @@ declare global {
 }
 export interface Bridge {
   native: boolean;
+  demo?: boolean;
   call: (command: Record<string, unknown>) => Promise<any>;
   attach: (text: string) => Promise<void>;
   newChat: (text: string) => Promise<void>;
@@ -72,7 +73,7 @@ export async function connectBridge(
     };
   }
   const app = new App(
-    { name: "Branchline", version: "0.3.0" },
+    { name: "Branchline", version: "0.4.0" },
     {},
     { autoResize: false },
   );

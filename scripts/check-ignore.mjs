@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { sourcePaths, validateReleaseEntries } from "./release-policy.mjs";
 
 mkdirSync(".tmp/tests", { recursive: true });
 const directory = mkdtempSync(resolve(".tmp/tests/ignore-"));
@@ -18,6 +19,14 @@ const ignored = [
   "runtime.local.json",
   ".branchline/data/branchline.sqlite",
   ".branchline-preview/session.json",
+  "tests/.branchline-preview/session.json",
+  "tests/.codex/config.json",
+  "src/.aws/credentials",
+  "tests/artifacts/private/review.json",
+  "src/artifacts/qa/results.json",
+  "src/docs/research/README.md",
+  "tests/artifacts/screenshots/solarized-light.png",
+  "PROJECT_LOG.md",
   "docs/IMPLEMENTATION.md",
   "artifacts/screenshots/local-capture.png",
   ".tmp/private.json",
@@ -33,6 +42,8 @@ const ignored = [
   "artifacts/qa/results.json",
   "test-results/trace.zip",
   "docs/research/snapshot.md",
+  "tests/__pycache__/comparison.pyc",
+  "tests/standalone.pyc",
   "node_modules/module/index.js",
 ];
 const output = execFileSync(
@@ -41,13 +52,27 @@ const output = execFileSync(
   { input: ignored.join("\n") + "\n", encoding: "utf8", windowsHide: true },
 );
 const actual = new Set(output.trim().split(/\r?\n/));
-for (const path of ignored)
+for (const path of ignored) {
   assert(actual.has(path), `Sensitive path is not ignored: ${path}`);
+  assert.throws(() => validateReleaseEntries({ [path]: new Uint8Array() }));
+}
+for (const path of [
+  "src/notes.ts",
+  "plugin/a.png",
+  "src/../README.md",
+  "tests/context_selector.py",
+])
+  assert.throws(() => validateReleaseEntries({ [path]: new Uint8Array() }));
+assert.throws(() =>
+  validateReleaseEntries({
+    "artifacts/screenshots/solarized-light.png": new Uint8Array(),
+  }),
+);
 let sourceIgnored = false;
 try {
   execFileSync(
     git,
-    ["-C", directory, "check-ignore", "--no-index", "src/App.tsx"],
+    ["-C", directory, "check-ignore", "--no-index", ...sourcePaths],
     { stdio: "pipe", windowsHide: true },
   );
   sourceIgnored = true;
@@ -58,6 +83,7 @@ assert(!sourceIgnored, "Product source must remain trackable");
 const report = {
   checkedAt: new Date().toISOString(),
   sensitivePathsChecked: ignored.length,
+  publicPathsChecked: sourcePaths.length,
   sourceTrackable: true,
   passed: true,
 };
