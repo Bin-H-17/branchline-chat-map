@@ -74,6 +74,82 @@ test("a new prompt uses exactly the saved preview, even at the budget boundary",
   }
 });
 
+test("a cleared manual summary stays private and editable after restore", () => {
+  const { store, id, ask } = setup();
+  try {
+    const node = stableId("n", "a");
+    ask("a", "RAW");
+    store.reflect(id, node, "title", "OLD");
+    const edit = (patch: object) =>
+      store.mutate(id, store.revision(id), { type: "edit", id: node, patch });
+    edit({ summaryOnly: true });
+    const checkpoint = store.checkpoint(id, "compact");
+    edit({ summaryOnly: false, summary: "" });
+    const restored = store.restore(id, checkpoint, store.revision(id));
+    assert.doesNotMatch(compileContext(restored).text, /RAW|OLD/);
+    assert.equal(edit({ included: false }).nodes[0].included, false);
+  } finally {
+    store.close();
+  }
+});
+
+test("an interrupted turn ignores an empty stop and a late summary", () => {
+  const { store, id, ask } = setup();
+  try {
+    ask("a", "question");
+    const turn = { session_id: "s", turn_id: "a" };
+    store.capture({ ...turn, hook_event_name: "Interrupt" });
+    store.capture({ ...turn, hook_event_name: "Stop" });
+    assert.equal(store.get(id).turns[0].status, "interrupted");
+    assert.equal(
+      store.reflect(id, stableId("n", "a"), "late", "answer").skipped,
+      true,
+    );
+  } finally {
+    store.close();
+  }
+});
+
+test("restoring across a group boundary keeps both versions out of the handoff", () => {
+  const { store, id, ask } = setup();
+  try {
+    const a = stableId("n", "a"),
+      b = stableId("n", "b");
+    ask("a", "RAW_A");
+    store.reflect(id, a, "first", "OLD_200");
+    ask("b", "RAW_B");
+    store.reflect(id, b, "second", "OTHER");
+    const separate = store.checkpoint(id, "separate");
+    store.mutate(id, store.revision(id), {
+      type: "group",
+      ids: [a, b],
+      title: "group",
+    });
+    const grouped = store.checkpoint(id, "grouped");
+    const edit = () =>
+      store.mutate(id, store.revision(id), {
+        type: "edit",
+        id: a,
+        patch: { summary: "NEW_300", included: true },
+      });
+    edit();
+    const split = store.restore(id, separate, store.revision(id));
+    assert.ok(split.nodes.every((n) => !n.included));
+    assert.deepEqual(compileContext(split).nodeIds, []);
+    edit();
+    store.mutate(id, store.revision(id), {
+      type: "edit",
+      id: b,
+      patch: { included: true },
+    });
+    const merged = store.restore(id, grouped, store.revision(id));
+    assert.equal(merged.nodes[0].included, false);
+    assert.doesNotMatch(ask("c", "continue"), /OLD_|RAW_|OTHER|NEW_/);
+  } finally {
+    store.close();
+  }
+});
+
 test("automatic summaries replace excerpts by default, even after a title edit", () => {
   const { store, id, ask, stop } = setup();
   try {
@@ -318,4 +394,271 @@ test("a tight budget still names the focus, including escaped and multibyte text
   assert.doesNotMatch(entry.summary, /[\uD800-\uDBFF]$/);
   n.included = false;
   assert.equal(compileContext(b).focusId, null);
+});
+
+for (const scenario of [
+  "refreshed",
+  "summary only",
+  "awaiting summary",
+  "manual",
+] as const) {
+  test(`checkpoint restore after same-turn correction: ${scenario}`, () => {
+    const { store, id, ask, stop } = setup();
+    const node = stableId("n", "a");
+    const edit = (patch: object) =>
+      store.mutate(id, store.revision(id), { type: "edit", id: node, patch });
+    const restore = (snapshot: string) =>
+      store.restore(id, snapshot, store.revision(id));
+    try {
+      ask("a", "RAW_INITIAL_200");
+      store.reflect(id, node, "OLD_TITLE", "OLD_SUMMARY_200", 1);
+      stop("a", "RAW_ANSWER_200");
+      const initial = store.checkpoint(id, "automatic");
+      if (scenario === "summary only") edit({ summaryOnly: true });
+      if (scenario === "manual") edit({ summary: "USER_DECISION" });
+      const snapshot = store.checkpoint(id, "before correction");
+      // A later manual correction must also survive an automatic checkpoint.
+      if (scenario === "manual") {
+        const recovered = restore(initial).nodes[0];
+        assert.equal(recovered.summary, "USER_DECISION");
+        assert.equal(recovered.locked, true);
+      }
+
+      ask("a", "RAW_CORRECTION_300");
+      if (scenario === "refreshed" || scenario === "manual") {
+        const result = store.reflect(
+          id,
+          node,
+          "NEW_TITLE",
+          "NEW_SUMMARY_300",
+          2,
+        );
+        assert.equal(result.skipped, scenario === "manual");
+      }
+      stop("a", "RAW_ANSWER_300");
+
+      const restored = restore(snapshot);
+      assert.match(restored.turns[0].prompt, /RAW_CORRECTION_300/);
+      const preview = compileContext(store.get(id));
+      assert.equal(ask("b", "continue"), preview.text);
+      assert.deepEqual(preview.summaryIds, [node]);
+      assert.doesNotMatch(preview.text, /RAW_|OLD_SUMMARY_200/);
+      const entry = preview.entries[0];
+      if (scenario === "manual") {
+        assert.equal(entry.summary, "USER_DECISION");
+        assert.equal(restored.nodes[0].locked, true);
+      } else {
+        assert.notEqual(restored.nodes[0].title, "OLD_TITLE");
+        if (scenario === "refreshed") {
+          assert.equal(entry.summary, "NEW_SUMMARY_300");
+        } else {
+          assert.equal(restored.nodes[0].summaryOnly, true);
+          assert.ok(entry.summary.trim());
+        }
+      }
+    } finally {
+      store.close();
+    }
+  });
+}
+
+test("restoring separate nodes keeps a grouped topic's summary-only setting", () => {
+  const { store, id, ask } = setup();
+  try {
+    ask("a", "RAW_A");
+    ask("b", "RAW_B");
+    const checkpoint = store.checkpoint(id, "separate");
+    const a = stableId("n", "a");
+    store.mutate(id, store.revision(id), {
+      type: "group",
+      ids: [a, stableId("n", "b")],
+      title: "Topic",
+    });
+    store.mutate(id, store.revision(id), {
+      type: "edit",
+      id: a,
+      patch: { summary: "Manual conclusion", summaryOnly: true },
+    });
+    const restored = store.restore(id, checkpoint, store.revision(id));
+    assert.equal(restored.nodes.length, 2);
+    assert.ok(restored.nodes.every((n) => n.summaryOnly && n.summary.trim()));
+    assert.doesNotMatch(ask("c", "next"), /RAW_|Manual conclusion/);
+  } finally {
+    store.close();
+  }
+});
+
+for (const scenario of ["locked", "pending", "before summary"] as const) {
+  test(`restoring a checkpoint keeps later summary-only protection: ${scenario}`, () => {
+    const { store, id, ask } = setup();
+    const node = stableId("n", "a");
+    const edit = (patch: object) =>
+      store.mutate(id, store.revision(id), { type: "edit", id: node, patch });
+    try {
+      ask("a", "RAW_PROMPT");
+      if (scenario === "locked") {
+        edit({ summary: "MANUAL", summaryOnly: false });
+      } else if (scenario === "pending") {
+        store.reflect(id, node, "Initial", "First", 1);
+        edit({ summaryOnly: true });
+        ask("a", "RAW_CORRECTION");
+      }
+      const checkpoint = store.checkpoint(id, "earlier");
+      if (scenario === "locked") edit({ summaryOnly: true });
+      else
+        store.reflect(
+          id,
+          node,
+          "Current",
+          "LATEST",
+          scenario === "pending" ? 2 : 1,
+        );
+      const restored = store.restore(id, checkpoint, store.revision(id));
+      const preview = compileContext(restored);
+      assert.equal(ask("b", "next"), preview.text);
+      assert.doesNotMatch(preview.text, /RAW_/);
+      assert.equal(
+        preview.entries[0].summary,
+        scenario === "locked" ? "MANUAL" : "LATEST",
+      );
+    } finally {
+      store.close();
+    }
+  });
+}
+
+test("checkpoint restore keeps exclusions when splitting a topic or restoring a source", () => {
+  const { store, id, ask } = setup();
+  const mutate = (operation: object) =>
+    store.mutate(id, store.revision(id), operation);
+  try {
+    ask("public", "VISIBLE");
+    ask("a", "HIDDEN_A");
+    ask("b", "HIDDEN_B");
+    const a = stableId("n", "a");
+    const b = stableId("n", "b");
+    mutate({ type: "add", node: freshNode("note", "HIDDEN_NOTE") });
+    const checkpoint = store.checkpoint(id, "separate");
+    mutate({ type: "group", ids: [a, b], title: "Topic" });
+    for (const target of [a, "note"])
+      mutate({ type: "edit", id: target, patch: { included: false } });
+    const restored = store.restore(id, checkpoint, store.revision(id));
+    const preview = compileContext(restored);
+    assert.deepEqual(preview.nodeIds, [stableId("n", "public")]);
+    assert.equal(ask("c", "next"), preview.text);
+    assert.doesNotMatch(preview.text, /HIDDEN/);
+  } finally {
+    store.close();
+  }
+});
+
+test("checkpoint restore does not put a corrected auto summary back on the same prompt", () => {
+  const { store, id, ask } = setup();
+  try {
+    ask("a", "RAW");
+    const node = stableId("n", "a");
+    store.reflect(id, node, "first", "OLD", 1);
+    const checkpoint = store.checkpoint(id, "first");
+    // A prior version allowed multiple reflections for one input.
+    const legacy = store.get(id);
+    Object.assign(legacy.nodes[0], { title: "corrected", summary: "NEW" });
+    store.save(legacy);
+    const restored = store.restore(id, checkpoint, store.revision(id));
+    assert.equal(restored.nodes[0].summary, "NEW");
+    assert.doesNotMatch(ask("b", "next"), /RAW|OLD/);
+  } finally {
+    store.close();
+  }
+});
+
+test("checkpoint restore after history sync invalidates an old conclusion", () => {
+  const { store, id, ask } = setup();
+  try {
+    ask("a", "RAW_200");
+    store.reflect(id, stableId("n", "a"), "old", "OLD_200", 1);
+    const checkpoint = store.checkpoint(id, "first");
+    store.syncPublicHistory(
+      {
+        threadId: "s",
+        turns: [
+          {
+            id: "a",
+            status: "running",
+            messages: [
+              { id: "first", role: "user", text: "RAW_200" },
+              { id: "later", role: "user", text: "RAW_300" },
+            ],
+          },
+        ],
+      },
+      store.revision(id),
+    );
+    const restored = store.restore(id, checkpoint, store.revision(id));
+    assert.match(restored.turns[0].prompt, /RAW_300/);
+    assert.doesNotMatch(ask("b", "next"), /RAW_|OLD_200/);
+  } finally {
+    store.close();
+  }
+});
+
+test("checkpoint restore preserves an explicit summary-only choice through later steering", () => {
+  const { store, id, ask } = setup();
+  try {
+    ask("a", "RAW_FIRST");
+    const node = stableId("n", "a");
+    store.reflect(id, node, "topic", "OLD", 1);
+    const checkpoint = store.checkpoint(id, "implicit");
+    store.mutate(id, store.revision(id), {
+      type: "edit",
+      id: node,
+      patch: { summaryOnly: true },
+    });
+    store.restore(id, checkpoint, store.revision(id));
+    ask("a", "RAW_FOLLOWUP");
+    assert.equal(store.get(id).nodes[0].summaryOnly, true);
+    assert.doesNotMatch(ask("b", "next"), /RAW_|OLD/);
+  } finally {
+    store.close();
+  }
+});
+
+test("restoring a checkpoint pauses handoff on widening focus or losing the chosen topic", () => {
+  const { store, id, ask } = setup();
+  const node = stableId("n", "a");
+  const mutate = (operation: object) =>
+    store.mutate(id, store.revision(id), operation);
+  try {
+    ask("a", "PRIVATE");
+    const all = store.checkpoint(id, "full map");
+    mutate({ type: "focus", id: node });
+    const focused = store.checkpoint(id, "branch");
+    assert.equal(
+      store.restore(id, all, store.revision(id)).contextEnabled,
+      false,
+    );
+    mutate({ type: "context", enabled: true });
+    mutate({ type: "remove", ids: [node] });
+    const restored = store.restore(id, focused, store.revision(id));
+    assert.equal(restored.nodes[0].included, false);
+    assert.equal(restored.contextEnabled, false);
+  } finally {
+    store.close();
+  }
+});
+
+test("same-millisecond checkpoints keep the newest 30, including the recovery copy", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { store, id, ask } = setup();
+  try {
+    ask("a", "initial");
+    let newest = "";
+    for (let i = 0; i < 31; i++) newest = store.checkpoint(id, String(i));
+    assert.equal(store.history(id)[0].id, newest);
+    store.restore(id, newest, store.revision(id));
+    const history = store.history(id);
+    assert.equal(history.length, 30);
+    assert.equal(history[0].title, "恢复前自动备份");
+  } finally {
+    store.close();
+  }
 });

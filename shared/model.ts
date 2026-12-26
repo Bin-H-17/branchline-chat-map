@@ -40,6 +40,7 @@ export const TurnSchema = z.object({
   answer: text(LIMITS.message),
   promptStart: z.number().int().min(0).max(LIMITS.message).optional(),
   answerStart: z.number().int().min(0).max(LIMITS.message).optional(),
+  latestAnswerStart: z.number().int().min(0).max(LIMITS.message).optional(),
   status: z.enum(["running", "complete", "interrupted"]),
   createdAt: text(40),
 });
@@ -498,7 +499,7 @@ function clip(value: string, count: number) {
 
 function excerpt(value: string, count: number, start = 0) {
   // Offsets come from structured messages, never by parsing quoted user text.
-  const recent = value.slice(start < value.length ? start : 0);
+  const recent = value.slice(start);
   if (recent.length <= count) return recent;
   const tail = Math.floor(count / 3);
   return (
@@ -506,6 +507,29 @@ function excerpt(value: string, count: number, start = 0) {
     "\n…\n" +
     recent.slice(-tail).replace(/^[\uDC00-\uDFFF]/, "")
   );
+}
+
+// A local reading aid, never a summary that can travel across a reference.
+export function localExcerpt(node: GraphNode, turn?: Turn) {
+  if (
+    node.kind !== "conversation" ||
+    node.origin !== "capture" ||
+    node.locked ||
+    node.turnIds.length !== 1 ||
+    node.turnIds[0] !== turn?.id ||
+    node.summary.trim() ||
+    node.summaryOnly ||
+    turn.status !== "complete" ||
+    turn.latestAnswerStart === undefined
+  )
+    return "";
+  const text = turn.answer
+    .slice(turn.latestAnswerStart, turn.latestAnswerStart + 1000)
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length <= 160 ? text : clip(text, 159) + "…";
 }
 
 export function compileContext(b: Board, budget = LIMITS.context) {

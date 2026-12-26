@@ -59,6 +59,7 @@ import {
   safeUrl,
   selectedIds,
   prefersSummary,
+  localExcerpt,
   upstreamIds,
   LIMITS,
 } from "../shared/model";
@@ -75,6 +76,7 @@ type CanvasNode = Node<
     focused: boolean;
     turnCount: number;
     running: boolean;
+    excerpt: string;
   },
   "topic"
 >;
@@ -115,7 +117,9 @@ const nodeTypes = {
               : n.origin === "agent"
                 ? "AI 摘要"
                 : n.origin === "capture"
-                  ? "待归纳"
+                  ? data.excerpt
+                    ? "本地摘录"
+                    : "待归纳"
                   : ""}
           </span>
           {data.focused ? (
@@ -142,6 +146,7 @@ const nodeTypes = {
         <strong>{n.title || "未命名节点"}</strong>
         <p>
           {n.summary ||
+            data.excerpt ||
             n.content ||
             n.url ||
             (data.running ? "正在讨论…" : "打开查看会话内容")}
@@ -406,11 +411,12 @@ function AppInner() {
     [board],
   );
   const activeIds = useMemo(() => new Set(context?.nodeIds), [context]);
+  const turns = useMemo(
+    () => new Map(board?.turns.map((t) => [t.id, t])),
+    [board],
+  );
   useEffect(() => {
     if (!board) return;
-    const running = new Set(
-      board.turns.filter((t) => t.status === "running").map((t) => t.id),
-    );
     setNodes(
       board.nodes.map((n) => ({
         id: n.id,
@@ -422,12 +428,16 @@ function AppInner() {
           active: !board.contextEnabled || activeIds.has(n.id),
           focused: n.id === board.focusId,
           turnCount: n.turnIds.length,
-          running: n.turnIds.some((id) => running.has(id)),
+          running: n.turnIds.some((id) => turns.get(id)?.status === "running"),
+          excerpt: localExcerpt(n, turns.get(n.turnIds[0])),
         },
       })),
     );
-  }, [board, selected, activeIds]);
+  }, [board, selected, activeIds, turns]);
   const focusNode = board?.nodes.find((n) => n.id === selected[0]);
+  const draftExcerpt = focusNode
+    ? localExcerpt(focusNode, turns.get(focusNode.turnIds[0]))
+    : "";
   useEffect(() => {
     setEdit({
       title: focusNode?.title || "",
@@ -1471,6 +1481,22 @@ function AppInner() {
                         }}
                       />
                     </label>
+                    {draftExcerpt && !dirty && (
+                      <div className="hint">
+                        本地摘录取自最终答复。保存为摘要后可以跨分支引用。
+                        <button
+                          className="wide"
+                          disabled={busy}
+                          onClick={() => {
+                            beginEdit();
+                            setEdit({ ...edit, summary: draftExcerpt });
+                            summaryInput.current?.focus();
+                          }}
+                        >
+                          用摘录起草
+                        </button>
+                      </div>
+                    )}
                     {editConflict && (
                       <button
                         className="wide"
@@ -1665,7 +1691,7 @@ function AppInner() {
                         : "关联资料"}
                     </div>
                     {focusNode.turnIds.map((id) => {
-                      const t = board?.turns.find((t) => t.id === id);
+                      const t = turns.get(id);
                       return t ? (
                         <details className="turn" key={id}>
                           <summary>
@@ -1684,7 +1710,10 @@ function AppInner() {
                             <ReactMarkdown>{t.prompt}</ReactMarkdown>
                             <b>Agent</b>
                             <ReactMarkdown>
-                              {t.answer || "等待回复…"}
+                              {t.answer ||
+                                (t.status === "running"
+                                  ? "等待回复…"
+                                  : "未收到最终答复")}
                             </ReactMarkdown>
                           </div>
                         </details>
@@ -1751,8 +1780,8 @@ function AppInner() {
                       {bridge?.demo
                         ? "回传已关闭。示例不会连接模型。"
                         : clearPending || attachedId === board.id
-                        ? "自动回传已关，宿主还未确认清空已附内容。请先重试清空，再发消息。"
-                        : "钩子已停止追加图谱正文，仍会在本机保存公开问答。"}
+                          ? "自动回传已关，宿主还未确认清空已附内容。请先重试清空，再发消息。"
+                          : "钩子已停止追加图谱正文，仍会在本机保存公开问答。"}
                     </p>
                   )}
                   {(clearPending ||
@@ -1887,7 +1916,7 @@ function AppInner() {
                     重命名图谱
                   </button>
                   <p className="hint">
-                    恢复检查点会先备份当前结构，并保留原始问答。
+                    恢复前自动备份。保留原始问答和仅摘要限制。已排除、已移除或分组改变的节点需重新勾选才会带入。
                   </p>
                   <button
                     className="primary wide"
@@ -1922,7 +1951,18 @@ function AppInner() {
                                   snapshotId: h.id,
                                   revision: original.revision,
                                 });
+                                if (
+                                  boardRef.current?.id !== original.id ||
+                                  boardRef.current.revision > r.board.revision
+                                )
+                                  return;
                                 installBoard(r.board);
+                                setStatus(
+                                  original.contextEnabled &&
+                                    !r.board.contextEnabled
+                                    ? "已恢复，带入已暂停。请核对焦点，重新开启后先看预览再发送"
+                                    : "已恢复检查点，原始问答已保留",
+                                );
                                 await loadHistory();
                               },
                             });
@@ -2156,8 +2196,15 @@ function AppInner() {
                 onClick={() =>
                   void confirmation
                     .action()
-                    .then(() => setConfirmation(null))
-                    .catch((e) => setError(e.message))
+                    .then(() =>
+                      setConfirmation((current) =>
+                        current === confirmation ? null : current,
+                      ),
+                    )
+                    .catch((e) => {
+                      if (boardRef.current?.id === board?.id)
+                        setError(e.message);
+                    })
                 }
               >
                 确认

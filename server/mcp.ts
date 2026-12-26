@@ -44,7 +44,7 @@ export function createMcp(store: Store, html: string) {
     {
       title: "同步当前聊天到枝序",
       description:
-        "When the user requests a map of THIS chat, sync its public user messages and final assistant answers from Codex history and open its exact map. Supply the current thread ID from your environment, never guess an ID or enumerate other chats. Does not enable hooks. Existing user edits and graph-context OFF settings are preserved. Summarize the captured nodes with branchline_reflect after syncing.",
+        "When the user requests a map of THIS chat, sync its public user messages and final assistant answers from Codex history and open its exact map. Supply the current thread ID from your environment, never guess an ID or enumerate other chats. Does not enable hooks. Existing user edits and graph-context OFF settings are preserved. Use branchline_reflect only for returned nodes whose public exchange you know. Copy each node's promptCount. Do not infer missing content.",
       inputSchema: { threadId: z.string().regex(/^[\w.-]{1,200}$/) },
       annotations: {
         readOnlyHint: false,
@@ -65,9 +65,7 @@ export function createMcp(store: Store, html: string) {
             text: JSON.stringify({
               boardId: id,
               publicMessages: result.publicMessageCount,
-              nodes: result.board.nodes
-                .filter((n) => !n.locked && n.kind === "conversation")
-                .map((n) => ({ nodeId: n.id, turnIds: n.turnIds })),
+              nodes: result.pending,
               hookTrust:
                 "Not changed; trust hooks in Codex for future automatic capture.",
             }),
@@ -191,7 +189,7 @@ export function createMcp(store: Store, html: string) {
     "branchline_reflect",
     {
       description:
-        "Write a short PUBLIC topic title and conclusions to a captured node. Do not include hidden reasoning. Does not overwrite user-locked edits. Use IDs supplied by the Branchline hook.",
+        "Write a short PUBLIC topic title and conclusions to a captured node. Do not include hidden reasoning. Use boardId, nodeId and promptCount from the hook or sync result. The first summary for that input wins. Respect manual edits and do not retry a skipped write.",
       inputSchema: {
         boardId: ID,
         nodeId: ID,

@@ -1,6 +1,6 @@
 # 枝序 · 会话图谱
 
-[English](README.md) · [离线试用](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/Demo.html) · [21 秒演示](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [下载插件](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/branchline-0.4.1-plugin.zip)
+[English](README.md) · [离线试用](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.2/Demo.html) · [21 秒演示](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [下载插件](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.2/branchline-0.4.2-plugin.zip)
 
 枝序把一段 Codex 聊天画成一张可编辑的图。聊到一半想追问，点「从这里聊」。旁支还能再分叉，点「返回」就能一步步走回原话题。
 
@@ -29,7 +29,9 @@
 
 **共用还是分开**　两套方案引用同一条预算，改一次就会更新两边引用的摘要。要比较两个预算，给每套方案各建一个预算节点。若预览里还有旧答复，选回分岔点再问。[同题切换方案的实测](docs/ACCEPTANCE.md#同题切换方案)
 
-**摘要和原文**　手改过的标题与摘要由你维护。单轮会话有 AI 摘要时默认只带摘要，取消「仅带摘要」可恢复路径上的问答节选。
+**摘要和原文**　手改过的标题与摘要由你维护。单轮会话有 AI 摘要时默认只带摘要，取消「仅带摘要」可恢复路径上的问答节选。同一批提问只接受第一条有效的自动摘要，追加提问后可重新归纳。
+
+**本地摘录**　如果 Agent 没有写回摘要，已完成的卡片可显示最新答复的开头。点「用摘录起草」编辑，保存后可跨分支引用。枝序不会为此再请求一次模型。
 
 **检查和关闭**　点「下一轮」核对实际选用的摘要、问答节选和引用。点其中一项就能改，保存后回到预览。新一轮用发送时最新保存的图谱，超出长度的部分会标明。新图默认开启「带入图谱」。关闭后，钩子仍会在本机保存问答，并发送图谱和节点标识及摘要提示。图谱正文不再自动带入，已有聊天历史仍保留。如果看到「重试清空已附上下文」，请先清空再发消息。要停止自动记录，请在 Codex 停用钩子。
 
@@ -38,6 +40,8 @@
 ## 数据与升级
 
 「导出图谱」会把整张图存为明文 JSON，包括未选中和已移除节点的原始问答，以及图中现存的附件。只想分享一段结论时，从「下一轮」预览复制所需内容。移除节点前记得保存检查点。
+
+恢复前会自动备份当前结构，保留原始问答和仅摘要设置。已排除、已移除或分组改变的卡片需要重新勾选。若恢复的焦点已被排除，或从分支恢复为全图，自动带入会暂停。
 
 图谱保存在本地 SQLite 数据库中。安装目录下的 `plugins/branchline/runtime.local.json` 记录数据位置。迁移前请备份数据目录。在原插件源目录解压新版并重新运行安装器，即可沿用原数据。如果更换插件源目录，先运行 `codex plugin marketplace remove branchline-local` 解除旧登记，再在新位置运行 `node Install.mjs --data "<原数据目录>"`。
 

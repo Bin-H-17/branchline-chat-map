@@ -139,10 +139,16 @@ export function projectMessages(messages: StoredMessage[]) {
   };
   const q = project("user", LIMITS.promptExcerpt);
   const a = project("assistant", LIMITS.answerExcerpt);
+  // Preserve every reply for the inspector. Only the last message can be a
+  // current answer. An end offset means the latest question is unanswered.
+  const last = messages.at(-1);
+  const answered = last?.role === "assistant" && last.text.trim();
+  const latestAnswerStart = a.value.length - (answered ? last.text.length : 0);
   return {
     prompt: q.value,
     answer: a.value,
-    ...(q.start && { promptStart: q.start }),
-    ...(a.start && { answerStart: a.start }),
+    promptStart: q.start,
+    answerStart: answered ? a.start : a.value.length,
+    latestAnswerStart,
   };
 }

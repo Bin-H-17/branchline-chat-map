@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createTempDirs } from "./fixtures/temp";
 import { Store, stableId, ConflictError } from "../server/store";
 import { fetchPublicHistory } from "../server/codex-history";
+import { compileContext, freshNode, localExcerpt } from "../shared/model";
 import {
   extractPublicHistory,
   PublicHistoryInput,
@@ -108,7 +109,143 @@ test("history uses native IDs, preserves steering and repeated messages, and is 
     r = s.syncPublicHistory(fixture(), latest.revision);
     assert.match(r.board.turns[0].prompt, /new steering/);
     assert.match(r.board.turns[0].answer, /final answer[\s\S]*new answer/);
+    assert.equal(
+      localExcerpt(r.board.nodes[0], r.board.turns[0]),
+      "new answer",
+    );
+    // This read predates the latest correction. Do not give the stale reader
+    // a count that would let it overwrite the latest exchange.
+    assert.deepEqual(r.pending, []);
     assert.equal(s.list().length, 1);
+  } finally {
+    s.close();
+  }
+});
+test("a history retry offers only missing summaries and each prompt batch accepts one", () => {
+  const s = makeStore();
+  try {
+    const history = fixture();
+    const { board, pending } = s.syncPublicHistory(history, null);
+    const { id } = board;
+    const nodeId = board.nodes[0].id;
+    const sync = () => s.syncPublicHistory(history, s.revision(id));
+    const write = (summary: string, count?: number) =>
+      s.reflect(id, nodeId, "topic", summary, count).skipped;
+    assert.deepEqual(pending, [
+      { nodeId, turnIds: [board.turns[0].id], promptCount: 3 },
+    ]);
+    assert.deepEqual(sync().pending, pending);
+    assert.equal(write("missing count"), true);
+    assert.equal(write(" ", 3), true);
+    assert.equal(write("current 300", 3), false);
+    const revision = s.revision(id);
+    assert.equal(write("late 200", 3), true);
+    assert.deepEqual(sync().pending, []);
+    assert.equal(s.revision(id), revision);
+    assert.equal(s.get(id).nodes[0].summary, "current 300");
+
+    history.turns[0].messages.push(
+      { id: "u4", role: "user", text: "replace with 400" },
+      { id: "a3", role: "assistant", text: "updated 400" },
+    );
+    const changed = sync();
+    assert.deepEqual(changed.pending, [{ ...pending[0], promptCount: 4 }]);
+    assert.equal(write("obsolete 300", 3), true);
+    assert.equal(write("corrected 400", 4), false);
+    assert.deepEqual(sync().pending, []);
+    assert.equal(s.get(id).nodes[0].summary, "corrected 400");
+  } finally {
+    s.close();
+  }
+});
+test("partial history never queues unrelated, interrupted or grouped turns", () => {
+  const s = makeStore();
+  try {
+    const history = fixture();
+    const first = history.turns[0];
+    history.turns.push(
+      { ...first, id: "later" },
+      { ...first, id: "interrupted", status: "interrupted" },
+    );
+    const { board, pending } = s.syncPublicHistory(history, null);
+    assert.deepEqual(
+      pending.map((item) => item.nodeId),
+      [stableId("n", first.id), stableId("n", "later")],
+    );
+    const prefix = s.syncPublicHistory(fixture(), board.revision);
+    assert.deepEqual(prefix.pending, [pending[0]]);
+    const grouped = s.mutate(board.id, prefix.board.revision, {
+      type: "group",
+      title: "Combined",
+      ids: pending.map((item) => item.nodeId),
+    });
+    assert.deepEqual(
+      s.syncPublicHistory(history, grouped.revision).pending,
+      [],
+    );
+  } finally {
+    s.close();
+  }
+});
+test("an empty Stop cannot present the old answer as a reply to newer steering", () => {
+  const s = makeStore();
+  try {
+    const turn = { session_id: "thread", turn_id: "native-turn" };
+    const ask = (prompt: string) =>
+      s.capture({ ...turn, hook_event_name: "UserPromptSubmit", prompt });
+    const stop = (last_assistant_message: string | null) =>
+      s.capture({ ...turn, hook_event_name: "Stop", last_assistant_message })
+        .board;
+    ask("budget");
+    const first = stop("OLD_200");
+    assert.equal(localExcerpt(first.nodes[0], first.turns[0]), "OLD_200");
+    ask("CORRECTION_300");
+    const empty = stop(null);
+    assert.match(empty.turns[0].answer, /OLD_200/);
+    assert.equal(localExcerpt(empty.nodes[0], empty.turns[0]), "");
+    const preview = compileContext(empty).text;
+    assert.match(preview, /CORRECTION_300/);
+    assert.doesNotMatch(preview, /OLD_200/);
+    const latest = stop("UPDATED_300");
+    assert.equal(localExcerpt(latest.nodes[0], latest.turns[0]), "UPDATED_300");
+    assert.match(compileContext(latest).text, /UPDATED_300/);
+  } finally {
+    s.close();
+  }
+});
+test("a local answer excerpt is bounded and never becomes a cross-branch summary", () => {
+  const s = makeStore();
+  try {
+    const history = fixture();
+    history.turns[0].messages.at(-1)!.text =
+      "LOCAL_" + "x".repeat(152) + "💡".repeat(80);
+    const { board } = s.syncPublicHistory(history, null);
+    const [node] = board.nodes;
+    const [turn] = board.turns;
+    const excerpt = localExcerpt(node, turn);
+    assert.match(excerpt, /^LOCAL_/);
+    assert.ok(excerpt.length <= 160);
+    assert.match(excerpt, /…$/);
+    assert.doesNotMatch(excerpt, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    assert.equal(node.summary, "");
+    assert.equal(localExcerpt(node, undefined), "");
+    assert.equal(localExcerpt({ ...node, locked: true }, turn), "");
+    assert.equal(localExcerpt({ ...node, summaryOnly: true }, turn), "");
+    assert.equal(localExcerpt({ ...node, summary: "manual" }, turn), "");
+    assert.equal(localExcerpt({ ...node, turnIds: [turn.id, "b"] }, turn), "");
+    assert.equal(localExcerpt(node, { ...turn, status: "interrupted" }), "");
+    assert.equal(localExcerpt(node, { ...turn, status: "running" }), "");
+    board.nodes.push(freshNode("other", "Other branch"));
+    board.focusId = "other";
+    board.edges.push({
+      id: "ref",
+      kind: "reference",
+      source: "other",
+      target: node.id,
+    });
+    const preview = compileContext(board);
+    assert.ok(preview.summaryIds.includes(node.id));
+    assert.doesNotMatch(preview.text, /LOCAL_|clarification|follow up/);
   } finally {
     s.close();
   }
@@ -128,7 +265,9 @@ test("history reconciles hook messages once and protects user edits, deleted nod
       patch: { title: "My title", summary: "My summary" },
     });
     b = s.mutate(b.id, b.revision, { type: "context", enabled: false });
-    b = s.syncPublicHistory(fixture(), b.revision).board;
+    const synced = s.syncPublicHistory(fixture(), b.revision);
+    assert.deepEqual(synced.pending, []);
+    b = synced.board;
     assert.equal(b.turns[0].prompt.split("first question").length, 2);
     assert.equal(b.nodes[0].title, "My title");
     assert.equal(b.contextEnabled, false);
@@ -239,7 +378,11 @@ test("a full snapshot with a new correction can reopen a completed turn", () => 
       text: "correct to 300",
     });
     initial.turns[0].status = "running";
-    const after = s.syncPublicHistory(initial, s.revision(b.id)).board;
+    const { board: after, pending } = s.syncPublicHistory(
+      initial,
+      s.revision(b.id),
+    );
+    assert.deepEqual(pending, []);
     assert.equal(after.turns[0].status, "running");
     assert.match(after.turns[0].prompt, /correct to 300/);
     assert.doesNotMatch(after.nodes[0].summary, /200/);

@@ -23,7 +23,7 @@ export function runHook(raw: unknown, store: Store) {
       additionalContext:
         `Branchline board ${board.id}, revision ${board.revision} after capture.\n` +
         (nodeId && promptCount
-          ? `Current node ${nodeId}. Before your final answer, if available, call branchline_reflect with promptCount=${promptCount}, a public title and a self-contained summary naming the topic, decisions and open questions. Never include hidden reasoning or override user edits.\n`
+          ? `Current node ${nodeId}. Before the final answer, call branchline_reflect once for this turn (boardId=${board.id}, nodeId=${nodeId}, promptCount=${promptCount}). Write a short public title and a self-contained summary in the user's language with the latest decision, corrections and open questions. Never include hidden reasoning. If unavailable or skipped, continue without retrying. Do not add a receipt to the answer.\n`
           : "") +
         "Use branchline_open with boardId to open this exact map when requested.\n" +
         (context

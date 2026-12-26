@@ -1,6 +1,6 @@
 # Branchline Chat Map
 
-[简体中文](README.zh-CN.md) · [Try the offline demo](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/Demo.html) · [Watch 21 seconds](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [Download the plugin](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/branchline-0.4.1-plugin.zip)
+[简体中文](README.zh-CN.md) · [Try the offline demo](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.2/Demo.html) · [Watch 21 seconds](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [Download the plugin](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.2/branchline-0.4.2-plugin.zip)
 
 Branchline puts an editable map beside your Codex chat. Follow a question down a branch, explore a second tangent, then step back to the original discussion. The panel is in Chinese.
 
@@ -29,7 +29,9 @@ Download `Demo.html` above and open it in a browser. The demo runs offline. Refr
 
 **Share or separate.** Editing a shared budget node updates the summary that both plans reference. Give each plan its own node to compare different limits. If an old answer still appears in the preview, go back to the fork before asking again. [See the same question on two branches.](docs/ACCEPTANCE.md#同题切换方案)
 
-**Summaries.** Your edits to titles or summaries take precedence over automatic updates. A single turn with an agent summary defaults to summary only. Clear **仅带摘要** to include excerpts again on the active path.
+**Summaries.** Branchline asks the current agent for one summary per input. A new follow-up can replace an earlier automatic summary. Editing a title or summary locks the card. Clear **仅带摘要** to include excerpts again on the active path.
+
+**Local excerpts.** If the agent skips the summary, a completed card can show the start of the latest final reply as **本地摘录**. Choose **用摘录起草** to edit it. Save the draft to make it available as a cross-branch summary. Branchline makes no extra model request.
 
 **Preview.** Click **下一轮** to inspect the selected summaries, excerpts and references. Click an entry to edit it. Saving takes you back to the preview. A new turn uses the latest saved map at submission. The panel flags any omissions or shortened fields.
 
@@ -38,6 +40,8 @@ Each Codex chat has its own map. New maps have **带入图谱** enabled. Turning
 ## Storage and upgrades
 
 **导出图谱** saves a plain JSON file with all recorded turns, including those from excluded or removed nodes, and every current attachment. To share a single conclusion, copy it from the next-turn preview. Save a checkpoint before removing nodes.
+
+Restoring a checkpoint keeps the recorded conversation and makes a recovery copy of the current layout. Previously excluded, deleted or regrouped cards need your review before inclusion. Restoring a hidden focus or going from a branch to the whole map pauses automatic handoff.
 
 Maps live in a local SQLite database. The installer records its location in `plugins/branchline/runtime.local.json`. Back up that data directory before moving the installation. To upgrade, extract the new ZIP into the same plugin source folder and rerun the installer. If you move the source, remove its old registration with `codex plugin marketplace remove branchline-local`, then run `node Install.mjs --data "<existing-data-directory>"` from the new folder.
 

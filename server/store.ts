@@ -55,6 +55,70 @@ export class ConflictError extends Error {
     super("图谱已有新变化，请刷新后重试；本次修改尚未保存");
   }
 }
+// The first accepted summary consumes this input. Only new user input
+// reopens a captured node for automatic reflection.
+function canReflect(node: Board["nodes"][number]) {
+  return (
+    node.origin === "capture" &&
+    node.kind === "conversation" &&
+    !node.locked &&
+    node.turnIds.length === 1
+  );
+}
+
+function invalidateSummary(node: Board["nodes"][number]) {
+  node.title = "本轮有补充";
+  node.summary = node.summaryOnly ? "等待更新摘要" : "";
+  node.origin = "capture";
+}
+
+// A checkpoint owns the layout and human edits, but not the conversation log.
+function reconcileSummaries(restored: Board, current: Board) {
+  const oldPrompts = new Map(restored.turns.map((t) => [t.id, t.prompt]));
+  const prompts = new Map(current.turns.map((t) => [t.id, t.prompt]));
+  const latest = new Map(current.nodes.map((n) => [n.id, n]));
+  const owner = new Map(
+    current.nodes.flatMap((n) => n.turnIds.map((id) => [id, n] as const)),
+  );
+  for (const node of restored.nodes) {
+    // A split or merged topic is as private as its most restricted turn.
+    // Recover deleted cards visibly, without adding them to the next prompt.
+    const next = latest.get(node.id);
+    // A conclusion for a group cannot be assigned to any one of its members.
+    node.included &&=
+      !!next?.included &&
+      node.turnIds.length === next.turnIds.length &&
+      node.turnIds.every((id) => owner.get(id) === next);
+    if (node.kind !== "conversation") continue;
+    const compact = node.turnIds.some((id) => {
+      const source = owner.get(id);
+      return source && prefersSummary(source);
+    });
+    if (compact) {
+      node.summaryOnly = true;
+      if (!node.summary.trim()) node.summary = "等待更新摘要";
+    }
+    if (node.locked || node.origin === "user" || node.turnIds.length !== 1)
+      continue;
+    const [id] = node.turnIds;
+    if (
+      next?.turnIds.length === 1 &&
+      next.turnIds[0] === id &&
+      (next.locked || (next.origin === "agent" && next.summary.trim()))
+    ) {
+      node.title = next.title;
+      node.summary =
+        node.summaryOnly && !next.summary.trim() ? "暂无摘要" : next.summary;
+      node.origin = next.origin;
+      node.locked = next.locked;
+    } else if (oldPrompts.get(id) !== prompts.get(id)) {
+      // Preserve implicit summary-only display even when the summary expires.
+      if (prefersSummary(node)) node.summaryOnly = true;
+      invalidateSummary(node);
+    }
+  }
+}
+
 export class Store {
   db: DatabaseSync;
   constructor(public directory: string) {
@@ -179,7 +243,7 @@ export class Store {
       );
     this.db
       .prepare(
-        "DELETE FROM snapshots WHERE board_id=? AND id NOT IN (SELECT id FROM snapshots WHERE board_id=? ORDER BY created DESC LIMIT 30)",
+        "DELETE FROM snapshots WHERE board_id=? AND id NOT IN (SELECT id FROM snapshots WHERE board_id=? ORDER BY created DESC, rowid DESC LIMIT 30)",
       )
       .run(b.id, b.id);
     return id;
@@ -190,7 +254,7 @@ export class Store {
   history(id: string) {
     return this.db
       .prepare(
-        "SELECT id,title,created FROM snapshots WHERE board_id=? ORDER BY created DESC",
+        "SELECT id,title,created FROM snapshots WHERE board_id=? ORDER BY created DESC, rowid DESC",
       )
       .all(id);
   }
@@ -203,12 +267,17 @@ export class Store {
         .get(snapshotId, id) as { body: string } | undefined;
       if (!row) throw Error("检查点不存在");
       const restored = validateBoard(JSON.parse(row.body));
+      reconcileSummaries(restored, current);
       this.snapshotInside(current, "恢复前自动备份");
+      // Do not silently switch from a branch to the full map or a hidden focus.
+      const usableFocus = restored.focusId
+        ? restored.nodes.some((n) => n.id === restored.focusId && n.included)
+        : !current.focusId;
       // Restore graph structure, never roll back the immutable captured conversation log.
       return this.save({
         ...restored,
         turns: current.turns,
-        contextEnabled: current.contextEnabled,
+        contextEnabled: current.contextEnabled && usableFocus,
         revision: current.revision,
         lastInjectedRevision: current.lastInjectedRevision,
       });
@@ -238,12 +307,10 @@ export class Store {
         n = b.nodes.find((n) => n.id === nodeId);
       if (!n) throw Error("节点不存在");
       if (
-        n.locked ||
+        !canReflect(n) ||
         !summary.trim() ||
         !title.trim() ||
-        n.kind !== "conversation" ||
-        !["capture", "agent"].includes(n.origin) ||
-        n.turnIds.length !== 1
+        b.turns.find((t) => t.id === n.turnIds[0])?.status === "interrupted"
       )
         return { board: b, skipped: true };
       const count = this.messages(b, n.turnIds[0]).filter(
@@ -318,14 +385,13 @@ export class Store {
           (node.attachment || node.url || node.fileName || node.content)
         )
           node.summaryOnly = true;
-        node.title = "本轮有补充";
-        node.summary = node.summaryOnly ? "等待更新摘要" : "";
-        node.origin = "capture";
+        invalidateSummary(node);
       }
     }
-    delete turn.promptStart;
-    delete turn.answerStart;
     Object.assign(turn, projectMessages(messages));
+    // Keep absent offsets absent without reordering existing keys on a replay.
+    if (turn.promptStart === undefined) delete turn.promptStart;
+    if (turn.answerStart === undefined) delete turn.answerStart;
     this.db
       .prepare(
         "INSERT INTO public_messages(board_id,turn_id,body) VALUES(?,?,?) ON CONFLICT(board_id,turn_id) DO UPDATE SET body=excluded.body",
@@ -448,6 +514,11 @@ export class Store {
       }
       let messagesChanged = false;
       const turnIds = new Set<string>();
+      const pending: {
+        nodeId: string;
+        turnIds: string[];
+        promptCount: number;
+      }[] = [];
       let count = 0;
       let previousNode: string | null = null;
       for (const [entryIndex, entry] of history.turns.entries()) {
@@ -485,7 +556,8 @@ export class Store {
           messagesChanged = true;
         const userCount = (items: StoredMessage[]) =>
           items.filter((m) => m.role === "user").length;
-        const hasNewPrompt = userCount(messages) > userCount(previous);
+        const promptCount = userCount(messages);
+        const hasNewPrompt = promptCount > userCount(previous);
         this.saveMessages(b, turn.id, messages, hasNewPrompt);
         const incomingIds = new Set(entry.messages.map((m) => m.id));
         const hasLaterMessages = messages.some(
@@ -499,6 +571,16 @@ export class Store {
             entry.status === "complete")
         )
           turn.status = entry.status;
+        if (
+          !hasLaterMessages &&
+          node?.included &&
+          canReflect(node) &&
+          promptCount &&
+          turn.status === "complete" &&
+          messages.at(-1)?.role === "assistant" &&
+          messages.at(-1)?.text.trim()
+        )
+          pending.push({ nodeId: node.id, turnIds: node.turnIds, promptCount });
         count += entry.messages.length;
       }
       const order = new Map(canonicalIds.map((id, i) => [id, i]));
@@ -508,7 +590,7 @@ export class Store {
       if (!count && !this.has(id)) throw Error("这次聊天尚无可导入的公开消息");
       if (messagesChanged || JSON.stringify(b) !== before)
         Object.assign(b, this.save(b));
-      return { board: b, publicMessageCount: count };
+      return { board: b, publicMessageCount: count, pending };
     });
   }
   capture(
@@ -582,7 +664,11 @@ export class Store {
           this.saveMessages(b, turnId, messages, role === "user");
           turn.status = role === "user" ? "running" : "complete";
         }
-      } else if (turn && event.hook_event_name === "Stop") {
+      } else if (
+        turn &&
+        event.hook_event_name === "Stop" &&
+        turn.status === "running"
+      ) {
         turn.status = "complete";
       } else if (
         turn &&
@@ -616,9 +702,10 @@ export class Store {
         board: b,
         nodeId: node?.id,
         handoff,
-        promptCount: replay
-          ? undefined
-          : existing.filter((m) => m.role === "user").length,
+        promptCount:
+          replay || !node || !canReflect(node)
+            ? undefined
+            : existing.filter((m) => m.role === "user").length,
       };
     });
   }

@@ -9,6 +9,64 @@ import { compileContext } from "../../shared/model";
 
 const tempDir = createTempDirs(test.afterEach);
 
+test("a completed turn offers a local excerpt until an edited summary is saved", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  const turn = { session_id: "excerpt", turn_id: "one" };
+  const id = stableId("b", turn.session_id);
+  const node = stableId("n", turn.turn_id);
+  try {
+    runHook(
+      { ...turn, hook_event_name: "UserPromptSubmit", prompt: "预算多少？" },
+      h.store,
+    );
+    runHook(
+      {
+        ...turn,
+        hook_event_name: "Stop",
+        last_assistant_message: "上限暂定 200 元。",
+      },
+      h.store,
+    );
+    const initial = h.store.get(id);
+    await h.hostOpen(initial);
+    const card = h.app.locator(`.react-flow__node[data-id="${node}"]`);
+    await expect(card).toContainText("本地摘录");
+    await expect(card).toContainText("上限暂定 200 元");
+    await card.click();
+    const editor = h.app.getByLabel("节点摘要", { exact: true });
+    const draft = h.app.getByRole("button", {
+      name: "用摘录起草",
+      exact: true,
+    });
+    await draft.click();
+    await expect(editor).toHaveValue(/上限暂定 200 元/);
+    const decision = "最终上限 300 元。";
+    await editor.fill(decision);
+    expect(h.store.get(id)).toEqual(initial);
+    await h.app.getByRole("button", { name: "保存编辑", exact: true }).click();
+    await expect
+      .poll(() => h.store.get(id).nodes[0])
+      .toMatchObject({
+        summary: decision,
+        origin: "user",
+        locked: true,
+      });
+    expect(h.store.reflect(id, node, "旧预算", "200 元", 1).skipped).toBe(true);
+    await page.reload();
+    await expect(h.app.locator('[data-id="demo-0"]')).toBeVisible();
+    await h.hostOpen(h.store.get(id));
+    await expect(card).toContainText(decision);
+    await expect(card).not.toContainText("本地摘录");
+    await card.click();
+    await expect(editor).toHaveValue(decision);
+    await expect(draft).toHaveCount(0);
+  } finally {
+    h.store.close();
+  }
+});
+
 test("a narrow panel edits the actual handoff and the next captured leaf stays in view", async ({
   page,
 }) => {
@@ -326,7 +384,11 @@ async function mountHost(
       await new Promise<void>((r) => (releaseGet = r));
       delayGet = false;
     }
-    if (c.action === "mutate" && c.operation.type === "edit" && delaySave) {
+    if (
+      delaySave &&
+      (c.action === "restore" ||
+        (c.action === "mutate" && c.operation.type === "edit"))
+    ) {
       saveStarted = true;
       await new Promise<void>((r) => (releaseSave = r));
       delaySave = false;
@@ -826,6 +888,33 @@ test("switching maps clears edge selection and rejects a delayed checkpoint list
     ).toBeVisible();
   } finally {
     h.releaseHistory();
+    h.store.close();
+  }
+});
+
+test("a late restore response cannot switch the panel back to the previous map", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    h.store.checkpoint(h.initial.id, "restore-A");
+    h.delaySave();
+    await h.app.getByLabel("版本与检查点", { exact: true }).click();
+    await h.app.getByLabel("恢复 restore-A", { exact: true }).click();
+    await h.app.getByRole("button", { name: "确认", exact: true }).click();
+    await expect.poll(() => h.saveStarted()).toBe(true);
+    await h.hostOpen(h.other);
+    await expect(h.app.locator(".board-name")).toContainText(h.other.title);
+    h.releaseSave();
+    await expect
+      .poll(() => h.store.revision(h.initial.id))
+      .toBeGreaterThan(h.initial.revision);
+    await h.app.locator('[data-id="demo-0"]').click();
+    await expect(h.app.getByLabel("节点标题", { exact: true })).toBeEnabled();
+    await expect(h.app.locator(".board-name")).toContainText(h.other.title);
+    expect(h.store.get(h.other.id)).toEqual(h.other);
+  } finally {
+    h.releaseSave();
     h.store.close();
   }
 });

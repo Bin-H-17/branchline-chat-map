@@ -20,8 +20,12 @@ function failPending(error) {
   waiting.clear();
 }
 child.on("error", () => failPending(Error("Could not start Codex.")));
-child.on("close", () => failPending(Error("Codex closed the probe connection.")));
-child.stdin.on("error", () => failPending(Error("Codex closed the probe input.")));
+child.on("close", () =>
+  failPending(Error("Codex closed the probe connection.")),
+);
+child.stdin.on("error", () =>
+  failPending(Error("Codex closed the probe input.")),
+);
 child.stdout.setEncoding("utf8");
 child.stdout.on("data", (chunk) => {
   buffer += chunk;
@@ -71,12 +75,20 @@ try {
     ),
   });
   report.plugin = plugin.plugin?.summary?.name;
+  report.installed = plugin.plugin?.summary?.installed;
+  report.enabled = plugin.plugin?.summary?.enabled;
   const hooks = await call("hooks/list", { cwds: [process.cwd()] });
   report.hooks = hooks.data.flatMap((entry) =>
-    entry.hooks.filter((h) => h.pluginId === "branchline@branchline-local")
-      .map(({ eventName, trustStatus, enabled }) => ({ eventName, trustStatus, enabled })),
+    entry.hooks
+      .filter((h) => h.pluginId === "branchline@branchline-local")
+      .map(({ eventName, trustStatus, enabled }) => ({
+        eventName,
+        trustStatus,
+        enabled,
+      })),
   );
-  report.hookErrors = hooks.data.flatMap((entry) => entry.errors)
+  report.hookErrors = hooks.data
+    .flatMap((entry) => entry.errors)
     .filter((e) => e.path?.includes("branchline")).length;
   const status = await call("mcpServerStatus/list", {
     serverName: "branchline",
@@ -99,9 +111,25 @@ writeFileSync(
 console.log(JSON.stringify(report, null, 2));
 if (
   report.error ||
-  report.hookErrors || !report.toolsLoaded ||
+  !report.installed ||
+  !report.enabled ||
+  report.hookErrors ||
+  !report.toolsLoaded ||
   !["userPromptSubmit", "stop", "interrupt"].every((event) =>
-    report.hooks?.some((hook) => hook.eventName === event)) ||
-  !["branchline_open", "branchline_sync_chat", "branchline_context", "branchline_attachment", "branchline_reflect", "branchline_ui"].every((name) => report.tools?.includes(name))
+    report.hooks?.some(
+      (hook) =>
+        hook.eventName === event &&
+        hook.enabled &&
+        ["trusted", "managed"].includes(hook.trustStatus),
+    ),
+  ) ||
+  ![
+    "branchline_open",
+    "branchline_sync_chat",
+    "branchline_context",
+    "branchline_attachment",
+    "branchline_reflect",
+    "branchline_ui",
+  ].every((name) => report.tools?.includes(name))
 )
   process.exitCode = 1;
