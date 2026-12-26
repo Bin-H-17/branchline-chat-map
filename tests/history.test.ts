@@ -1,7 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { resolve } from "node:path";
+import { createTempDirs } from "./fixtures/temp";
 import { Store, stableId, ConflictError } from "../server/store";
 import { fetchPublicHistory } from "../server/codex-history";
 import {
@@ -9,8 +8,8 @@ import {
   PublicHistoryInput,
 } from "../server/public-history";
 
-mkdirSync(".tmp/tests", { recursive: true });
-const makeStore = () => new Store(mkdtempSync(resolve(".tmp/tests/history-")));
+const tempDir = createTempDirs(after);
+const makeStore = () => new Store(tempDir());
 const fixture = (): PublicHistoryInput => ({
   threadId: "thread",
   turns: [

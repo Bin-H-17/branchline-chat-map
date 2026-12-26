@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" };
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -15,7 +16,7 @@ import { readCodexPublicHistory } from "./codex-history";
 export const UI_URI = "ui://branchline/map.html";
 export function createMcp(store: Store, html: string) {
   const server = new McpServer(
-    { name: "Branchline", version: "0.4.0" },
+    { name: "Branchline", version: pkg.version },
     { maxToolInputElements: 100000 },
   );
   registerAppResource(server, "Branchline map", UI_URI, {}, async () => ({
@@ -95,9 +96,7 @@ export function createMcp(store: Store, html: string) {
       content: [{ type: "text", text: "Branchline 会话图谱" }],
       structuredContent: { opened: true, boardId: boardId || null },
       _meta: {
-        branchline: boardId
-          ? { board: store.get(boardId) }
-          : { boards: store.list() },
+        branchline: boardId ? { board: store.get(boardId) } : {},
       },
     }),
   );

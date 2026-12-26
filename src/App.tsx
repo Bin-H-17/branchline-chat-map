@@ -158,6 +158,7 @@ function AppInner() {
   const boardRef = useRef<Board | undefined>(undefined);
   const [boards, setBoards] = useState<any[]>([]);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [listPending, setListPending] = useState(true);
   const listSequence = useRef(0),
     initialReceived = useRef(false);
   const editBase = useRef<{
@@ -278,25 +279,46 @@ function AppInner() {
     boardRef.current = b;
     setBoard(b);
   }, []);
-  const refreshList = useCallback(async (search = "", offset = 0) => {
+  const refreshList = useCallback(async (search: string, offset = 0) => {
     const request = ++listSequence.current;
-    const r = await bridgeRef.current?.call({
-      action: "list",
-      query: search,
-      offset,
-    });
-    if (r && request === listSequence.current) {
+    setListPending(true);
+    try {
+      const r = await bridgeRef.current!.call({
+        action: "list",
+        query: search,
+        offset,
+      });
+      if (request !== listSequence.current) return;
       setBoards((previous) => (offset ? [...previous, ...r.boards] : r.boards));
       setNextOffset(r.nextOffset);
+    } catch (e) {
+      if (request !== listSequence.current) return;
+      if (!offset) {
+        setBoards([]);
+        setNextOffset(null);
+      }
+      setError(e instanceof Error ? e.message : "图谱列表加载失败");
+    } finally {
+      if (request === listSequence.current) setListPending(false);
     }
   }, []);
   useEffect(() => {
-    if (!picker || !bridge) return;
-    const timer = setTimeout(
-      () => void refreshList(query).catch((e) => setError(e.message)),
-      180,
-    );
-    return () => clearTimeout(timer);
+    if (!picker) {
+      setBoards([]);
+      setNextOffset(null);
+      setQuery("");
+      setListPending(true);
+      return;
+    }
+    if (!bridge) return;
+    setListPending(true);
+    // The host can deliver the initial map just after the bridge connects.
+    const timer = setTimeout(() => void refreshList(query), 180);
+    return () => {
+      clearTimeout(timer);
+      // Invalidate pending searches and pagination as soon as the picker changes.
+      listSequence.current++;
+    };
   }, [query, picker, bridge, refreshList]);
   useEffect(() => {
     let live = true;
@@ -338,7 +360,6 @@ function AppInner() {
         if (b.demo && window.innerWidth >= 850) setPanel("context");
         const initial = received || b.initialBoard;
         if (initial) await receiveBoard(initial);
-        await refreshList();
         if (!boardRef.current && b.remembered) {
           try {
             const saved = (await b.call({ action: "get", id: b.remembered }))
@@ -346,7 +367,7 @@ function AppInner() {
             if (!initialReceived.current && !boardRef.current)
               installBoard(saved);
           } catch {
-            setPicker(true);
+            if (!initialReceived.current && !boardRef.current) setPicker(true);
           }
         } else if (!boardRef.current) setPicker(true);
       })
@@ -356,7 +377,7 @@ function AppInner() {
     return () => {
       live = false;
     };
-  }, [installBoard, refreshList]);
+  }, [installBoard]);
   useEffect(() => {
     const timer = setInterval(async () => {
       if (
@@ -691,7 +712,6 @@ function AppInner() {
       return;
     const id = board.id,
       revision = board.revision,
-      enabled = board.contextEnabled,
       text = context.text;
     contextQueue.current = contextQueue.current
       .catch(() => {})
@@ -706,9 +726,7 @@ function AppInner() {
       })
       .catch(() =>
         setError(
-          enabled
-            ? "图谱已保存，但附到聊天的上下文未更新；请重新点击“附到当前聊天”后再发消息"
-            : "图谱开关已关闭，但宿主未确认清空旧上下文；请先重试清空，再发送消息",
+          "图谱已保存，但附到聊天的上下文未更新。请重新点击「附到当前聊天」后再发消息",
         ),
       );
   }, [board, context, attachedId]);
@@ -856,7 +874,6 @@ function AppInner() {
     } else if (modal === "rename") {
       if (!(await mutate({ type: "rename", title: draft.title }))) return;
       setModal(null);
-      await refreshList();
     } else await addNode();
   }
   function openModal(type: typeof modal) {
@@ -927,10 +944,7 @@ function AppInner() {
         <button
           className="board-name"
           disabled={bridge?.demo}
-          onClick={() => {
-            void refreshList();
-            setPicker(!picker);
-          }}
+          onClick={() => setPicker(!picker)}
         >
           <span>{board?.title || "选择一张会话图谱"}</span>
           {!bridge?.demo && <CornerDownRight size={14} />}
@@ -1696,8 +1710,8 @@ function AppInner() {
                         setConfirmation({
                           title:
                             target === anchor?.id
-                              ? "移除当前焦点会关闭图谱回传，避免自动带入其他分支。确认移除？"
-                              : "移除节点及连线？原始轮次仍保留，可通过检查点恢复结构。",
+                              ? "移除当前焦点会关闭图谱回传。原始问答仍保留。要恢复节点，需要已有的检查点。确认移除？"
+                              : "移除节点及连线？原始问答仍保留。要恢复节点，需要已有的检查点。",
                           action: async () => {
                             await mutate({ type: "remove", ids: [target] });
                             setSelected([]);
@@ -1736,7 +1750,9 @@ function AppInner() {
                     <p className="context-note">
                       {bridge?.demo
                         ? "回传已关闭。示例不会连接模型。"
-                        : "图谱内容不会随下一轮发送。已启用的钩子仍会在本机保存公开问答。"}
+                        : clearPending || attachedId === board.id
+                        ? "自动回传已关，宿主还未确认清空已附内容。请先重试清空，再发消息。"
+                        : "钩子已停止追加图谱正文，仍会在本机保存公开问答。"}
                     </p>
                   )}
                   {(clearPending ||
@@ -1859,6 +1875,9 @@ function AppInner() {
                       导入图谱
                     </button>
                   </div>
+                  <p className="hint">
+                    导出包含全部问答原文和现存附件，未选或已移除的问答也在内。
+                  </p>
                   <button
                     className="wide"
                     disabled={!board}
@@ -1868,7 +1887,7 @@ function AppInner() {
                     重命名图谱
                   </button>
                   <p className="hint">
-                    导出包含聊天原文。恢复检查点会先备份当前结构，并保留原始问答。
+                    恢复检查点会先备份当前结构，并保留原始问答。
                   </p>
                   <button
                     className="primary wide"
@@ -1951,11 +1970,6 @@ function AppInner() {
                 <X size={18} />
               </button>
             </div>
-            {modal === "note" && anchor && (
-              <small className="note-destination">
-                将引用到「{anchor.title}」
-              </small>
-            )}
             <div className="search-input">
               <Search size={16} />
               <input
@@ -1966,11 +1980,12 @@ function AppInner() {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            <div className="board-list">
+            <div className="board-list" aria-busy={listPending}>
               {boards.map((b) => (
                 <button
                   className="board-item"
                   key={b.id}
+                  disabled={listPending}
                   onClick={() => void switchBoard(b.id)}
                 >
                   <GitBranch size={20} />
@@ -1984,7 +1999,10 @@ function AppInner() {
                   <ArrowUpRight size={16} />
                 </button>
               ))}
-              {!boards.length && (
+              {listPending && !boards.length && (
+                <p className="hint">正在加载图谱…</p>
+              )}
+              {!listPending && !boards.length && (
                 <p className="hint">
                   启用插件 hooks
                   后，新聊天会自动出现在这里。也可以先建立一张空白图。
@@ -1994,6 +2012,7 @@ function AppInner() {
             {nextOffset !== null && (
               <button
                 className="wide"
+                disabled={listPending}
                 onClick={() => void refreshList(query, nextOffset)}
               >
                 加载更多图谱
@@ -2016,7 +2035,6 @@ function AppInner() {
                   installBoard(r.board);
                   setSelected([]);
                   setPicker(false);
-                  await refreshList();
                 });
               }}
             >
@@ -2059,6 +2077,11 @@ function AppInner() {
                 <X size={18} />
               </button>
             </div>
+            {modal === "note" && anchor && (
+              <small className="note-destination">
+                将引用到「{anchor.title}」
+              </small>
+            )}
             <label>
               名称
               <input
@@ -2173,7 +2196,6 @@ function AppInner() {
               if (!canNavigate()) return;
               installBoard(r.board);
               setSelected([]);
-              await refreshList();
             });
           e.target.value = "";
         }}

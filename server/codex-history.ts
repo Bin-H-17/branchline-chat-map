@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" };
 import { spawn } from "node:child_process";
 import { resolveCodexExecutable } from "../plugin/codex-runtime.mjs";
 import { extractPublicHistory } from "./public-history";
@@ -137,7 +138,7 @@ export async function readCodexPublicHistory(
     });
   try {
     await call("initialize", {
-      clientInfo: { name: "branchline_public_history", version: "0.4.0" },
+      clientInfo: { name: "branchline_public_history", version: pkg.version },
       capabilities: { experimentalApi: true },
     });
     child.stdin.write(

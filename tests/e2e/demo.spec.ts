@@ -53,7 +53,7 @@ for (const [width, height] of [
     await expect(preview).toContainText("200 元");
     await insideCanvas(page.locator('.react-flow__node[data-id="metro"]'));
     if (width === 1440) {
-      // The only image in the public release is always drawn from this in-memory fixture.
+      // Review the synthetic capture before promoting it to the published screenshot.
       await page.getByLabel("界面风格").selectOption("solarized-light");
       await expect(page.locator("html")).toHaveAttribute(
         "data-theme",
@@ -62,7 +62,7 @@ for (const [width, height] of [
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(450);
       await page.screenshot({
-        path: "artifacts/screenshots/solarized-light.png",
+        path: "artifacts/qa/solarized-light.png",
         animations: "disabled",
       });
     }

@@ -1,7 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { createTempDirs } from "./fixtures/temp";
 import {
   applyOperation,
   compileContext,
@@ -16,8 +15,8 @@ import { runHook } from "../server/hooks";
 import { spawn, spawnSync } from "node:child_process";
 import { dispatch } from "../server/service";
 
-mkdirSync(".tmp/tests", { recursive: true });
-const freshStore = () => new Store(mkdtempSync(resolve(".tmp/tests/store-")));
+const tempDir = createTempDirs(after);
+const freshStore = () => new Store(tempDir());
 test("attachment bytes survive export/import, stay out of context, and obey size bounds", () => {
   const s = freshStore();
   try {
@@ -106,7 +105,7 @@ test("cycle, self edge, dangling edge, duplicate IDs and invalid URL rejected", 
     "javascript:alert(1)",
     "data:text/html,test",
     "file:///private",
-    "https://user:password@example.com",
+    "https://" + ["user", "password"].join(":") + "@example.com",
   ])
     assert.throws(() =>
       applyOperation(graph(), { type: "edit", id: "a", patch: { url } }),
@@ -158,7 +157,7 @@ test("untrusted text remains data; parser strips prototype and unknown propertie
   assert.equal(b.nodes[1].title, op.patch.title);
   assert(!JSON.stringify(b).includes("polluted"));
 });
-test("context budget is valid JSON under 18K with explicit omitted count on large graphs", () => {
+test("context budget is valid JSON under 18K with explicit omitted count on large graphs", (t) => {
   const b = freshBoard("large");
   for (let i = 0; i < 2000; i++) {
     const n = freshNode(`n-${i}`, "title");
@@ -181,19 +180,14 @@ test("context budget is valid JSON under 18K with explicit omitted count on larg
   assert(JSON.parse(result.text).omitted > 1900);
   assert.equal(result.selectedCount, 2000);
   assert(elapsed < 5000);
-  writeFileSync(
-    ".tmp/tests/scale.json",
-    JSON.stringify(
-      {
-        nodes: 2000,
-        edges: 1999,
-        elapsedMs: elapsed,
-        contextCharacters: result.text.length,
-        omitted: result.omitted,
-      },
-      null,
-      2,
-    ),
+  t.diagnostic(
+    JSON.stringify({
+      nodes: 2000,
+      edges: 1999,
+      elapsedMs: elapsed,
+      contextCharacters: result.text.length,
+      omitted: result.omitted,
+    }),
   );
 });
 test("bounds reject large payload, NaN coordinates and excessive nodes", () => {
@@ -337,7 +331,7 @@ test("real hook executable fails open on malformed stdin without exposing input"
   const result = spawnSync(process.execPath, ["dist/server.cjs", "--hook"], {
     input: "not JSON secret-string",
     encoding: "utf8",
-    env: { ...process.env, BRANCHLINE_DATA_DIR: resolve(".tmp/tests/invalid") },
+    env: { ...process.env, BRANCHLINE_DATA_DIR: tempDir() },
   });
   assert.equal(result.status, 0);
   const out = JSON.parse(result.stdout);
@@ -345,7 +339,7 @@ test("real hook executable fails open on malformed stdin without exposing input"
   assert(!result.stdout.includes("secret-string"));
 });
 test("eight simultaneous hook processes persist without lost turns", async () => {
-  const directory = mkdtempSync(resolve(".tmp/tests/concurrent-"));
+  const directory = tempDir();
   const s = new Store(directory);
   s.close();
   const results = await Promise.all(

@@ -4,15 +4,19 @@ Report a vulnerability privately through GitHub. Include the affected Branchline
 
 ## Local data
 
-Branchline stores graphs, captured messages and attachments in a SQLite database under the installer's data directory. The database and JSON exports are unencrypted. Protect both with operating system access controls and disk encryption as needed. An export includes the graph's messages and attachment bytes.
+Branchline stores graphs, captured messages and attachments in a SQLite database under the installer's data directory. The database and JSON exports are unencrypted. Protect both with operating system access controls and disk encryption as needed. An export includes all recorded turns, even from excluded or removed nodes, and current attachment bytes. For a selection, copy only the relevant text from the next-turn preview.
 
-Trusting the plugin's hooks in Codex enables capture of user messages and final answers in chats where the plugin is enabled. Disable the hooks or the plugin to stop capture. An explicit history sync reads the specified chat and imports user text and final answers. The plugin sends no telemetry.
+Removing a node changes the current map. Its original turns stay in the database. Up to 30 checkpoints per map can retain earlier attachments. Removing a node does not create a checkpoint. The panel has no command for erasing individual turns or deleting an entire map.
+
+Uninstalling leaves the database in place. To remove all local maps, first disable the plugin and close its clients, including any preview. Check the active data location. `BRANCHLINE_DATA_DIR` takes precedence over `plugins/branchline/runtime.local.json`. Remove only `branchline.sqlite` and its matching `-wal`, `-shm` and `-journal` files in that directory. Copies, exports and Codex history are separate.
+
+Trusting the plugin's hooks in Codex enables capture of user messages and final answers in chats where the plugin is enabled. Disable the hooks or the plugin to stop automatic capture. An explicit history sync reads the specified chat and imports user text and final answers. The plugin sends no telemetry.
 
 ## Data shared with Codex
 
-Each graph has a context switch. While it is on, the prompt hook sends selected graph content to the current chat. The attachment tool checks the switch and accepts files in the current selection or the prompt hook’s file list for this exact map revision. A revision change invalidates the prior list. Turning the switch off stops future graph input. Previously sent content remains in the chat history.
+New maps start with context enabled. While it is on, the prompt hook sends selected graph content to the current chat. The attachment tool checks the switch and accepts files in the current selection or the prompt hook’s file list for this exact map revision. A revision change invalidates the prior list. Turning the switch off stops the hook from appending graph content. It still provides identifiers, a revision, a prompt count and instructions for the agent to write a public summary. Previously sent content remains in the chat history.
 
-A manual panel attachment can share a selection with another chat. Review the destination before attaching. Treat text from nodes, files and links as user-supplied reference material. Branchline stores URLs as references and attachments as data, up to 1 MB per file. Graph text can include previews of selected text attachments. Reading a full attachment through the tool returns its contents to the agent.
+A manual panel attachment can share a selection with another chat. Review the destination before attaching. The panel requests updates when the map changes. If Codex has not confirmed clearing a previous attachment, retry before sending the next message. Treat text from nodes, files and links as user-supplied reference material. Branchline stores URLs as references and attachments as data, up to 1 MB per file. Graph text can include previews of selected text attachments. Reading a full attachment through the tool returns its contents to the agent.
 
 ## Offline demo
 

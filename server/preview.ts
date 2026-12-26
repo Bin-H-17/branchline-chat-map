@@ -57,7 +57,7 @@ export function previewApp(store: Store, html: string, token: string) {
   app.use((_req, res) => res.status(404).json({ error: "不存在的路径" }));
   app.use(
     (
-      err: unknown,
+      _err: unknown,
       _req: express.Request,
       res: express.Response,
       _next: express.NextFunction,
@@ -73,7 +73,8 @@ export function previewMain(store: Store, htmlPath: string, port: number) {
     port,
     "127.0.0.1",
     () => {
-      process.stderr.write(`Branchline preview: http://127.0.0.1:${port}\n`);
+      if (port)
+        process.stderr.write(`Branchline preview: http://127.0.0.1:${port}\n`);
     },
   );
 }

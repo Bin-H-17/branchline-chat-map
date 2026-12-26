@@ -1,6 +1,6 @@
 # 枝序 · 会话图谱
 
-[English](README.md) · [离线试用](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/Demo.html) · [21 秒演示](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [下载插件](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-0.4.0-plugin.zip)
+[English](README.md) · [离线试用](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/Demo.html) · [21 秒演示](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [下载插件](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/branchline-0.4.1-plugin.zip)
 
 枝序把一段 Codex 聊天画成一张可编辑的图。聊到一半想追问，点「从这里聊」。旁支还能再分叉，点「返回」就能一步步走回原话题。
 
@@ -31,11 +31,13 @@
 
 **摘要和原文**　手改过的标题与摘要由你维护。单轮会话有 AI 摘要时默认只带摘要，取消「仅带摘要」可恢复路径上的问答节选。
 
-**检查和关闭**　点「下一轮」核对实际选用的摘要、问答节选和引用。点其中一项就能改，保存后回到预览。新一轮用发送时最新保存的图谱，超出长度的部分会标明。关闭「带入图谱」停止追加图谱内容。Codex 仍能看到已有聊天历史，钩子仍会保存公开问答。要停止记录，请在 Codex 停用钩子。
+**检查和关闭**　点「下一轮」核对实际选用的摘要、问答节选和引用。点其中一项就能改，保存后回到预览。新一轮用发送时最新保存的图谱，超出长度的部分会标明。新图默认开启「带入图谱」。关闭后，钩子仍会在本机保存问答，并发送图谱和节点标识及摘要提示。图谱正文不再自动带入，已有聊天历史仍保留。如果看到「重试清空已附上下文」，请先清空再发消息。要停止自动记录，请在 Codex 停用钩子。
 
 每段 Codex 聊天都有独立图谱。要在同一张图里开多层分支，直接切换图中的话题即可。
 
 ## 数据与升级
+
+「导出图谱」会把整张图存为明文 JSON，包括未选中和已移除节点的原始问答，以及图中现存的附件。只想分享一段结论时，从「下一轮」预览复制所需内容。移除节点前记得保存检查点。
 
 图谱保存在本地 SQLite 数据库中。安装目录下的 `plugins/branchline/runtime.local.json` 记录数据位置。迁移前请备份数据目录。在原插件源目录解压新版并重新运行安装器，即可沿用原数据。如果更换插件源目录，先运行 `codex plugin marketplace remove branchline-local` 解除旧登记，再在新位置运行 `node Install.mjs --data "<原数据目录>"`。
 
@@ -52,7 +54,7 @@ npm run package
 npm run audit:release
 ```
 
-源码包和插件包写入 `release/`。本地预览时，将 `BRANCHLINE_DATA_DIR` 设为单独的空目录，运行 `npm start`，然后访问 `http://127.0.0.1:4318`。保留预览进程，在另一个终端运行 `npm run test:e2e` 可验证浏览器交互。需要指定 Chromium 程序时，设置 `BRANCHLINE_BROWSER`。
+打包时会重新构建，源码包和插件包写入 `release/`。本地预览时，将 `BRANCHLINE_DATA_DIR` 设为单独的空目录，运行 `npm start`，然后访问 `http://127.0.0.1:4318`。构建后可直接运行 `npm run test:e2e`，测试会自行启动独立预览。需要指定 Chromium 程序时，设置 `BRANCHLINE_BROWSER`。
 
 [设计与数据流](docs/NATIVE_DESIGN.md) · [验收记录](docs/ACCEPTANCE.md) · [组件与设计参考](CREDITS.md)
 

@@ -1,11 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync, mkdtempSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { createTempDirs } from "../fixtures/temp";
 import { Store, stableId } from "../../server/store";
 import { runHook } from "../../server/hooks";
 import { seedDemo } from "../../server/demo";
 import { dispatch } from "../../server/service";
 import { compileContext } from "../../shared/model";
+
+const tempDir = createTempDirs(test.afterEach);
 
 test("a narrow panel edits the actual handoff and the next captured leaf stays in view", async ({
   page,
@@ -111,6 +113,15 @@ test("find a distant topic without changing context, jump, return and check the 
       .click();
     await expect.poll(latest).toContain(compileContext(board()).text);
     const original = board();
+    await app.getByRole("button", { name: "想法", exact: true }).click();
+    await expect(
+      app
+        .getByRole("dialog", { name: "编辑内容" })
+        .locator(".note-destination"),
+    ).toContainText(
+      original.nodes.find((n) => n.id === original.focusId)!.title,
+    );
+    await app.getByLabel("关闭编辑").click();
     await page.setViewportSize({ width: 390, height: 820 });
     await search.click();
     await expect(query).toBeFocused();
@@ -264,7 +275,20 @@ test("choose a branch, bring back one summary and retrace it in the same panel",
 });
 
 async function mount(page: Page, options: { clearFailure?: boolean } = {}) {
-  const store = new Store(mkdtempSync(resolve(".tmp/tests/ui-regression-")));
+  const store = new Store(tempDir());
+  try {
+    return await mountHost(page, store, options);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
+
+async function mountHost(
+  page: Page,
+  store: Store,
+  options: { clearFailure?: boolean },
+) {
   seedDemo(store);
   const initial = store.get(String(store.list()[0].id));
   const other = store.importBoard({ ...initial, title: "另一张图谱" });
@@ -277,11 +301,20 @@ async function mount(page: Page, options: { clearFailure?: boolean } = {}) {
   let releaseSave: (() => void) | undefined,
     delaySave = false,
     saveStarted = false;
+  const listQueries: string[] = [];
+  let resumeSearch: (() => void) | undefined;
   let delayHistory = false,
     historyStarted = false;
   let conflictOperation: string | undefined;
   const historyReleases: (() => void)[] = [];
   await page.exposeFunction("hostCall", async (c: any) => {
+    if (c.action === "list") {
+      listQueries.push(c.query);
+      if (c.query === "迟到") {
+        await new Promise<void>((resolve) => (resumeSearch = resolve));
+        throw Error("过期的搜索错误");
+      }
+    }
     if (c.action === "history" && c.id === initial.id && delayHistory) {
       historyStarted = true;
       const result = dispatch(store, c);
@@ -348,6 +381,8 @@ async function mount(page: Page, options: { clearFailure?: boolean } = {}) {
     other,
     app,
     delivered,
+    listQueries,
+    finishSearch: () => resumeSearch?.(),
     hostOpen: (board: typeof initial) =>
       page.evaluate((board) => {
         document.querySelector("iframe")!.contentWindow!.postMessage(
@@ -395,6 +430,35 @@ async function mount(page: Page, options: { clearFailure?: boolean } = {}) {
     },
   };
 }
+
+test("a known map loads other titles only in the picker and discards a late search", async ({
+  page,
+}) => {
+  const h = await mount(page);
+  try {
+    const picker = h.app.getByRole("dialog", { name: "选择会话图谱" });
+    const trigger = h.app.locator(".board-name");
+    const search = picker.getByLabel("搜索图谱");
+    await page.waitForTimeout(350); // Beyond the picker's debounce.
+    expect(h.listQueries).toEqual([]);
+    await trigger.click();
+    await expect(picker.getByText(h.other.title)).toBeVisible();
+    expect(h.listQueries).toEqual([""]);
+    await search.fill("迟到");
+    await expect.poll(() => h.listQueries).toEqual(["", "迟到"]);
+    await picker.getByLabel("关闭选择器").click();
+    await expect(picker).toHaveCount(0);
+    h.finishSearch();
+    await trigger.click();
+    await expect(search).toHaveValue("");
+    await expect(picker.getByText(h.other.title)).toBeVisible();
+    await expect(h.app.getByText("过期的搜索错误")).toHaveCount(0);
+    expect(h.listQueries).toEqual(["", "迟到", ""]);
+  } finally {
+    h.finishSearch();
+    h.store.close();
+  }
+});
 
 test("failed host context clear stays retryable and prevents stale context crossing maps", async ({
   page,
@@ -707,12 +771,16 @@ test("reloaded native panel clears retained host context, including failure retr
       h.app.getByRole("switch", { name: "下一轮带入图谱" }),
     ).not.toBeChecked();
     await expect(h.app.getByRole("alert")).toContainText("宿主未确认清空");
+    await expect(h.app.locator(".context-note")).toContainText("请先重试清空");
     expect(h.delivered.at(-1).params.content.length).toBe(1);
     await h.app
       .getByRole("button", { name: "重试清空已附上下文", exact: true })
       .click();
     await expect.poll(() => h.delivered.at(-1).params.content.length).toBe(0);
     expect(h.store.get(h.initial.id).contextEnabled).toBe(false);
+    await expect(h.app.locator(".context-note")).toContainText(
+      "仍会在本机保存公开问答",
+    );
   } finally {
     h.store.close();
   }

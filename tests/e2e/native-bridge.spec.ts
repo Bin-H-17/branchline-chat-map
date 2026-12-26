@@ -1,28 +1,31 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync, mkdtempSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { createTempDirs } from "../fixtures/temp";
 import { Store } from "../../server/store";
 import { seedDemo } from "../../server/demo";
 import { dispatch } from "../../server/service";
 
+const tempDir = createTempDirs(test.afterEach);
+
 test("MCP iframe handshake, app tool writes, live hook poll and next-turn context bridge", async ({
   page,
 }) => {
-  const store = new Store(mkdtempSync(resolve(".tmp/tests/host-")));
-  seedDemo(store);
-  const boardId = String(store.list()[0].id);
-  const messages: any[] = [];
-  const initial = store.get(boardId);
-  await page.exposeFunction("hostCall", (args: any) => dispatch(store, args));
-  await page.exposeFunction("recordBridge", (m: any) => messages.push(m));
-  const html = readFileSync("dist/ui.html", "utf8");
-  await page.route("http://branchline.test/widget", (route) =>
-    route.fulfill({ contentType: "text/html", body: html }),
-  );
-  await page.route("http://branchline.test/", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><iframe sandbox="allow-scripts allow-same-origin" style="width:100vw;height:100vh;border:0" src="/widget"></iframe><script>
+  const store = new Store(tempDir());
+  try {
+    seedDemo(store);
+    const boardId = String(store.list()[0].id);
+    const messages: any[] = [];
+    const initial = store.get(boardId);
+    await page.exposeFunction("hostCall", (args: any) => dispatch(store, args));
+    await page.exposeFunction("recordBridge", (m: any) => messages.push(m));
+    const html = readFileSync("dist/ui.html", "utf8");
+    await page.route("http://branchline.test/widget", (route) =>
+      route.fulfill({ contentType: "text/html", body: html }),
+    );
+    await page.route("http://branchline.test/", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><iframe sandbox="allow-scripts allow-same-origin" style="width:100vw;height:100vh;border:0" src="/widget"></iframe><script>
  const initial=${JSON.stringify(initial).replaceAll("<", "\\u003c")};
  addEventListener('message',async event=>{const m=event.data;if(!m||m.jsonrpc!=='2.0')return;let result={};try{
  if(m.method==='ui/initialize'){result={protocolVersion:'2026-01-26',hostInfo:{name:'Branchline test host',version:'1'},hostCapabilities:{serverTools:{},updateModelContext:{text:{}},message:{text:{}},downloadFile:{},experimental:{'openai/message':{}}},hostContext:{theme:'light',displayMode:'fullscreen'}};}
@@ -32,9 +35,8 @@ test("MCP iframe handshake, app tool writes, live hook poll and next-turn contex
  if(m.id!==undefined)event.source.postMessage({jsonrpc:'2.0',id:m.id,result},event.origin);
  }catch(e){event.source.postMessage({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:e.message}},event.origin);}});
  </script></body></html>`,
-    }),
-  );
-  try {
+      }),
+    );
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto("http://branchline.test/");

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { resolve } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { createTempDirs } from "./fixtures/temp";
 import { runHook } from "../server/hooks";
 import { Store, stableId } from "../server/store";
 import {
@@ -12,9 +11,9 @@ import {
   validateBoard,
 } from "../shared/model";
 
+const tempDir = createTempDirs(after);
 function setup() {
-  mkdirSync(".tmp/tests", { recursive: true });
-  const store = new Store(mkdtempSync(resolve(".tmp/tests/handoff-")));
+  const store = new Store(tempDir());
   const id = stableId("b", "s");
   function ask(turn_id: string, prompt: string) {
     const response = runHook(

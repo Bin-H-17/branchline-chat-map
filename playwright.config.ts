@@ -8,7 +8,6 @@ export default defineConfig({
     ["json", { outputFile: "artifacts/qa/playwright.json" }],
   ],
   use: {
-    baseURL: "http://127.0.0.1:4318",
     viewport: { width: 1440, height: 940 },
     launchOptions: {
       executablePath:

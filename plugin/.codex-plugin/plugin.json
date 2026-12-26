@@ -1,6 +1,6 @@
 {
   "name": "branchline",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Map Codex chats and choose the context for the next turn.",
   "author": { "name": "H.Bin" },
   "license": "MIT",

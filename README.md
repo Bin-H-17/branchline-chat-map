@@ -1,6 +1,6 @@
 # Branchline Chat Map
 
-[简体中文](README.zh-CN.md) · [Try the offline demo](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/Demo.html) · [Watch 21 seconds](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [Download the plugin](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-0.4.0-plugin.zip)
+[简体中文](README.zh-CN.md) · [Try the offline demo](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/Demo.html) · [Watch 21 seconds](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.0/branchline-040.mp4) · [Download the plugin](https://github.com/Bin-H-17/branchline-chat-map/releases/download/v0.4.1/branchline-0.4.1-plugin.zip)
 
 Branchline puts an editable map beside your Codex chat. Follow a question down a branch, explore a second tangent, then step back to the original discussion. The panel is in Chinese.
 
@@ -33,9 +33,11 @@ Download `Demo.html` above and open it in a browser. The demo runs offline. Refr
 
 **Preview.** Click **下一轮** to inspect the selected summaries, excerpts and references. Click an entry to edit it. Saving takes you back to the preview. A new turn uses the latest saved map at submission. The panel flags any omissions or shortened fields.
 
-Each Codex chat has its own map. Switching off **带入图谱** stops future map input. Earlier messages remain in Codex history and public turns still get recorded. Disable the hooks to stop capture.
+Each Codex chat has its own map. New maps have **带入图谱** enabled. Turning it off stops the hook from appending map content. The hook still records turns locally and supplies IDs and summary instructions. Earlier messages remain in Codex history. If you see **重试清空已附上下文**, retry clearing the attachment before sending a message. Disable the hooks to stop automatic capture.
 
 ## Storage and upgrades
+
+**导出图谱** saves a plain JSON file with all recorded turns, including those from excluded or removed nodes, and every current attachment. To share a single conclusion, copy it from the next-turn preview. Save a checkpoint before removing nodes.
 
 Maps live in a local SQLite database. The installer records its location in `plugins/branchline/runtime.local.json`. Back up that data directory before moving the installation. To upgrade, extract the new ZIP into the same plugin source folder and rerun the installer. If you move the source, remove its old registration with `codex plugin marketplace remove branchline-local`, then run `node Install.mjs --data "<existing-data-directory>"` from the new folder.
 
@@ -52,7 +54,7 @@ npm run package
 npm run audit:release
 ```
 
-The plugin and source archives are written to `release/`. For a local preview with sample conversations, set `BRANCHLINE_DATA_DIR` to a separate empty directory and run `npm start`. Visit `http://127.0.0.1:4318`. With that preview running, run `npm run test:e2e` in a second terminal. Set `BRANCHLINE_BROWSER` to your Chromium executable if needed.
+Packaging rebuilds the plugin and writes both archives to `release/`. For a local preview with sample conversations, set `BRANCHLINE_DATA_DIR` to a separate empty directory and run `npm start`. Visit `http://127.0.0.1:4318`. Run `npm run test:e2e` after building. Tests start their own isolated previews. Set `BRANCHLINE_BROWSER` to your Chromium executable if needed.
 
 [Architecture](docs/NATIVE_DESIGN.md) · [Verification](docs/ACCEPTANCE.md) · [Credits and design references](CREDITS.md)
 

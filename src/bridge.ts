@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" };
 import { App, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import type { Board } from "../shared/model";
 
@@ -73,7 +74,7 @@ export async function connectBridge(
     };
   }
   const app = new App(
-    { name: "Branchline", version: "0.4.0" },
+    { name: "Branchline", version: pkg.version },
     {},
     { autoResize: false },
   );
@@ -123,7 +124,7 @@ export async function connectBridge(
     newChat: async (text) => {
       const capabilities = app.getHostCapabilities();
       if (!capabilities?.experimental?.["openai/message"])
-        throw Error("当前宿主未声明新会话草稿能力，请导出上下文后手动新建聊天");
+        throw Error("当前宿主不支持新会话草稿。请手动新建聊天，只复制「下一轮」预览里需要的内容。");
       const params = {
         role: "user" as const,
         content: [{ type: "text" as const, text }],

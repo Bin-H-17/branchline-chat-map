@@ -1,3 +1,5 @@
+import pkg from "../package.json" with { type: "json" };
+import { sourcePaths } from "./release-policy.mjs";
 import { build } from "esbuild";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -62,6 +64,8 @@ for (const { metafile } of [ui, demo, server]) {
   for (const input of Object.keys(metafile.inputs)) {
     const path = input.match(/^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/);
     if (path) bundledPackages.add(path[0]);
+    else if (!sourcePaths.includes(input))
+      throw Error("Unlisted local build input: " + input);
   }
 }
 await writeFile(
@@ -70,19 +74,6 @@ await writeFile(
     .filter((f) => f.path.endsWith(".LEGAL.txt"))
     .map((f) => f.text)
     .join("\n"),
-);
-await writeFile(
-  "dist/build.json",
-  JSON.stringify(
-    {
-      version: "0.4.0",
-      builtAt: new Date().toISOString(),
-      bundledPackages: [...bundledPackages].sort(),
-      uiSha256: createHash("sha256").update(html).digest("hex"),
-    },
-    null,
-    2,
-  ),
 );
 // The downloadable demo uses the real renderer and compiler, with an in-memory
 // transport. No host APIs or network connections are available to the page.
@@ -95,11 +86,8 @@ const demoCss = demo.outputFiles
   .text.replaceAll("</style", "<\\/style");
 const hash = createHash("sha256").update(demoJs).digest("base64");
 const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'`;
-const notices = (
-  (await readFile("LICENSE", "utf8")) +
-  "\n" +
-  (await generateNotices())
-)
+export const thirdPartyNotices = await generateNotices([...bundledPackages]);
+const notices = ((await readFile("LICENSE", "utf8")) + "\n" + thirdPartyNotices)
   .replaceAll("&", "&amp;")
   .replaceAll("<", "&lt;");
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -108,6 +96,21 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>Branchline · 离线试用</title><style>${demoCss}</style></head>
 <body><div id="root"></div><template id="licenses">${notices}</template><script>${demoJs}</script></body></html>`;
 await writeFile("dist/Demo.html", page);
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+await writeFile(
+  "dist/build.json",
+  JSON.stringify(
+    {
+      version: pkg.version,
+      bundledPackages: [...bundledPackages].sort(),
+      uiSha256: sha256(html),
+      serverSha256: sha256(await readFile("dist/server.cjs")),
+      demoSha256: sha256(page),
+    },
+    null,
+    2,
+  ),
+);
 console.log(
   `Built native MCP server + self-contained UI (${(Buffer.byteLength(html) / 1024 / 1024).toFixed(2)} MB)`,
 );

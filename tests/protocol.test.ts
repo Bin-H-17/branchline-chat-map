@@ -1,7 +1,8 @@
 import { request } from "node:http";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { createTempDirs } from "./fixtures/temp";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -10,9 +11,9 @@ import { runHook } from "../server/hooks";
 import { previewApp } from "../server/preview";
 import { freshNode, freshBoard, compileContext } from "../shared/model";
 
-mkdirSync(".tmp/tests", { recursive: true });
+const tempDir = createTempDirs(after);
 test("a file offered by the hook stays readable for this revision even if capture fills the budget", async () => {
-  const dir = mkdtempSync(resolve(".tmp/tests/file-"));
+  const dir = tempDir();
   const store = new Store(dir);
   const client = new Client({ name: "same-revision", version: "1" });
   const transport = new StdioClientTransport({
@@ -90,7 +91,7 @@ test("MCP native panel metadata, resource, UI tools and validation work over rea
           (e): e is [string, string] => e[1] !== undefined,
         ),
       ),
-      BRANCHLINE_DATA_DIR: mkdtempSync(resolve(".tmp/tests/mcp-")),
+      BRANCHLINE_DATA_DIR: tempDir(),
     },
     stderr: "pipe",
   });
@@ -137,6 +138,12 @@ test("MCP native panel metadata, resource, UI tools and validation work over rea
         structuredContent: edited.structuredContent,
       }).includes("EXCLUDED_CONTENT_SENTINEL"),
     );
+    const unbound = await client.callTool({
+      name: "branchline_open",
+      arguments: {},
+    });
+    assert.deepEqual((unbound._meta as any).branchline, {});
+    assert(!JSON.stringify(unbound).includes(board.id));
     const opened = await client.callTool({
       name: "branchline_open",
       arguments: { boardId: board.id },
@@ -233,7 +240,7 @@ test("MCP native panel metadata, resource, UI tools and validation work over rea
   }
 });
 test("preview rejects CSRF, DNS rebinding, missing token, invalid JSON; serves no private files", async () => {
-  const store = new Store(mkdtempSync(resolve(".tmp/tests/http-")));
+  const store = new Store(tempDir());
   const server = previewApp(
     store,
     readFileSync("dist/ui.html", "utf8"),

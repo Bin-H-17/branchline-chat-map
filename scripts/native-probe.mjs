@@ -1,4 +1,5 @@
 // Read-only Codex host capability probe. Never starts a chat or runs a model turn.
+import pkg from "../package.json" with { type: "json" };
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -56,7 +57,7 @@ function call(method, params) {
 const report = { checkedAt: new Date().toISOString(), noModelTurn: true };
 try {
   const init = await call("initialize", {
-    clientInfo: { name: "branchline_native_probe", version: "0.4.0" },
+    clientInfo: { name: "branchline_native_probe", version: pkg.version },
     capabilities: { experimentalApi: true },
   });
   child.stdin.write(
@@ -66,7 +67,7 @@ try {
   const plugin = await call("plugin/read", {
     pluginName: "branchline",
     marketplacePath: resolve(
-      "release/branchline-0.4.0/.agents/plugins/marketplace.json",
+      `release/branchline-${pkg.version}/.agents/plugins/marketplace.json`,
     ),
   });
   report.plugin = plugin.plugin?.summary?.name;

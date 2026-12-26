@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // The release inventory is explicit. Local files beside a source file are never inputs.
 const list = (prefix, names) =>
   names
@@ -61,14 +63,29 @@ export const sourcePaths = [
   ...list(
     "tests/",
     `compare_selection.py core.test.ts focus.test.ts handoff.test.ts history.test.ts
-    licenses.test.ts protocol.test.ts regression.test.ts runtime-path.test.ts`,
+    licenses.test.ts release.test.ts protocol.test.ts regression.test.ts runtime-path.test.ts`,
   ),
   ...list(
     "tests/e2e/",
     "app.spec.ts demo.spec.ts native-bridge.spec.ts regressions.spec.ts themes.spec.ts",
   ),
-  ...list("tests/fixtures/", "capture-worker.ts hook-entry.ts"),
+  ...list(
+    "tests/fixtures/",
+    "capture-worker.ts hook-entry.ts preview.ts temp.ts",
+  ),
 ];
+export const catalog = {
+  name: "branchline-local",
+  interface: { displayName: "Branchline · 枝序" },
+  plugins: [
+    {
+      name: "branchline",
+      source: { source: "local", path: "./plugins/branchline" },
+      policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+      category: "Productivity",
+    },
+  ],
+};
 export const catalogPath = ".agents/plugins/marketplace.json";
 export const pluginInputs = [
   ...common.map((f) => [f, f]),
@@ -88,8 +105,10 @@ export const secretPatterns = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
   /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{40,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /[A-Z]:[\\/]Users[\\/](?!Public[\\/])[a-zA-Z0-9_.-]+[\\/]/i,
+  /\bgithub_pat_[A-Za-z0-9_]{40,}\b/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  /\b(?:https?|ssh):\/\/[^\s:@/]+:[^\s@/]+@[^/\s]+/i,
+  /[A-Z]:[\\/]Users[\\/](?!Public[\\/])[^\s\\/"'<>]+[\\/]/i,
 ];
 export function validateReleaseEntries(files, kind) {
   if (kind) {
@@ -119,5 +138,47 @@ export function validateReleaseEntries(files, kind) {
       throw Error(
         "Possible private data or binary file in " + path + " (value redacted)",
       );
+  }
+}
+
+// Keep the installable bundle, its provenance and the public source in sync.
+export function validateReleasePair(source, plugin, version) {
+  validateReleaseEntries(source, "source");
+  validateReleaseEntries(plugin, "plugin");
+  if (
+    !Buffer.from(plugin[catalogPath]).equals(
+      Buffer.from(JSON.stringify(catalog, null, 2)),
+    )
+  )
+    throw Error("Unexpected marketplace catalog");
+  for (const [name, path] of pluginInputs) {
+    if (
+      Object.hasOwn(source, path) &&
+      !Buffer.from(source[path]).equals(plugin[name])
+    )
+      throw Error("Packaged copy differs from source: " + name);
+  }
+  const json = (bytes) => JSON.parse(new TextDecoder().decode(bytes));
+  const lock = json(source["package-lock.json"]);
+  const dist = "plugins/branchline/dist/";
+  const build = json(plugin[dist + "build.json"]);
+  if (
+    !/^\d+\.\d+\.\d+$/.test(version) ||
+    [
+      json(source["package.json"]).version,
+      lock.version,
+      lock.packages[""].version,
+      json(source["plugin/.codex-plugin/plugin.json"]).version,
+      build.version,
+    ].some((v) => v !== version)
+  )
+    throw Error("Release version mismatch");
+  for (const [name, digest] of [
+    [dist + "ui.html", build.uiSha256],
+    [dist + "server.cjs", build.serverSha256],
+    ["Demo.html", build.demoSha256],
+  ]) {
+    if (createHash("sha256").update(plugin[name]).digest("hex") !== digest)
+      throw Error("Build digest mismatch: " + name);
   }
 }

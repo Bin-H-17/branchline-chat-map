@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../fixtures/preview";
 
 test("editor color themes persist and style the full canvas in wide and narrow panels", async ({
   page,
@@ -103,6 +103,6 @@ test("editor color themes persist and style the full canvas in wide and narrow p
     ),
   ).toBeTruthy();
   await page.screenshot({
-    path: "artifacts/screenshots/solarized-light-narrow.png",
+    path: "artifacts/qa/solarized-light-narrow.png",
   });
 });

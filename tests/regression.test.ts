@@ -1,7 +1,8 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createTempDirs } from "./fixtures/temp";
 import { Store, dataDirectory } from "../server/store";
 import { runHook } from "../server/hooks";
 import {
@@ -12,9 +13,9 @@ import {
   validateBoard,
 } from "../shared/model";
 import { spawnSync, spawn } from "node:child_process";
-mkdirSync(".tmp/tests", { recursive: true });
-const makeStore = () =>
-  new Store(mkdtempSync(resolve(".tmp/tests/regression-")));
+
+const tempDir = createTempDirs(after);
+const makeStore = () => new Store(tempDir());
 
 test("grouping cannot re-include excluded conversation content through selection order", () => {
   for (const ids of [
@@ -194,7 +195,7 @@ test("server-side search and pagination keep older maps discoverable", () => {
   }
 });
 test("corrupt or relative explicit data config fails instead of opening another database", () => {
-  const root = mkdtempSync(resolve(".tmp/tests/config-"));
+  const root = tempDir();
   const previous = {
     root: process.env.PLUGIN_ROOT,
     data: process.env.BRANCHLINE_DATA_DIR,
@@ -238,7 +239,7 @@ test("packaging blocks ignored secret paths before archive creation, while allow
 
 test("simultaneous first startup captures every turn without a pre-created database", async () => {
   for (let round = 0; round < 5; round++) {
-    const dir = mkdtempSync(resolve(".tmp/tests/cold-"));
+    const dir = tempDir();
     await Promise.all(
       Array.from(
         { length: 8 },
@@ -281,7 +282,7 @@ test("simultaneous first startup captures every turn without a pre-created datab
   }
 });
 test("hook wire budget accepts large Chinese prompts and preserves their tail", () => {
-  const dir = mkdtempSync(resolve(".tmp/tests/unicode-")),
+  const dir = tempDir(),
     prompt = "汉".repeat(800000) + "TAIL";
   const child = spawnSync(
     process.execPath,

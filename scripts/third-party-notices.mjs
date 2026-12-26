@@ -36,12 +36,11 @@ export async function collectPackageNotice(path, entry) {
   return parts.join("\n");
 }
 
-export async function generateNotices() {
+export async function generateNotices(bundledPackages) {
   const { packages } = JSON.parse(await readFile("package-lock.json", "utf8"));
-  const build = JSON.parse(await readFile("dist/build.json", "utf8"));
-  if (!Array.isArray(build.bundledPackages) || !build.bundledPackages.length)
+  if (!Array.isArray(bundledPackages) || !bundledPackages.length)
     throw Error("Rebuild Branchline to collect bundled dependency licenses.");
-  const paths = new Set(build.bundledPackages);
+  const paths = new Set(bundledPackages);
   for (const [path, pkg] of Object.entries(packages)) {
     if (path && !pkg.dev && !pkg.optional) paths.add(path);
   }

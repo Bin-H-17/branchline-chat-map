@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { resolve } from "node:path";
+import { after, test } from "node:test";
+import { createTempDirs } from "./fixtures/temp";
 import { Store } from "../server/store";
 import { runHook } from "../server/hooks";
 import {
@@ -11,9 +10,9 @@ import {
   freshNode,
 } from "../shared/model";
 
+const tempDir = createTempDirs(after);
 test("one chat can revisit a fork twice, quote one conclusion and keep the original", () => {
-  mkdirSync(".tmp/tests", { recursive: true });
-  const store = new Store(mkdtempSync(resolve(".tmp/tests/focus-")));
+  const store = new Store(tempDir());
   try {
     function ask(turn_id: string) {
       const event = { session_id: "same-chat", turn_id };
@@ -207,8 +206,7 @@ test("a nearby citation beats distant ancestors and follows only included source
   assert.equal(compileContext(board).truncatedFields, 1);
 });
 test("return survives automatic follow-ups and reopening, without adding its target to context", () => {
-  mkdirSync(".tmp/tests", { recursive: true });
-  const dir = mkdtempSync(resolve(".tmp/tests/return-"));
+  const dir = tempDir();
   let store = new Store(dir);
   try {
     const board = freshBoard("manual");

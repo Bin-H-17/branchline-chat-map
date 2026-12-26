@@ -1,5 +1,4 @@
-import { test, expect } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { test, expect } from "../fixtures/preview";
 
 async function openDemo(page: any) {
   await page.goto("/");
@@ -49,6 +48,9 @@ test("edit, colors, links, persistence, context, checkpoints, theme and screensh
     "把对话整理成可编辑的地图",
   );
   await page.getByLabel("版本与检查点", { exact: true }).click();
+  await expect(
+    page.getByText(/导出包含全部问答原文和现存附件，未选或已移除的问答/),
+  ).toBeVisible();
   await page.getByRole("button", { name: "创建检查点" }).click();
   await page.getByLabel("名称", { exact: true }).fill("浏览器验收检查点");
   await page.getByRole("button", { name: "保存", exact: true }).click();
@@ -61,22 +63,21 @@ test("edit, colors, links, persistence, context, checkpoints, theme and screensh
     page.getByRole("button", { name: "附到当前聊天", exact: true }),
   ).toBeDisabled();
   await page.getByLabel("关闭详情", { exact: true }).click();
-  mkdirSync("artifacts/screenshots", { recursive: true });
-  await page.screenshot({ path: "artifacts/screenshots/graphite.png" });
+  await page.screenshot({ path: "artifacts/qa/graphite.png" });
   await page.getByLabel("界面风格").selectOption("paper");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "paper");
   await expect(page.locator(".react-flow__controls-button").first()).toHaveCSS(
     "background-color",
     "rgb(255, 255, 255)",
   );
-  await page.screenshot({ path: "artifacts/screenshots/paper.png" });
+  await page.screenshot({ path: "artifacts/qa/paper.png" });
   await page.getByLabel("界面风格").selectOption("midnight");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "midnight");
-  await page.screenshot({ path: "artifacts/screenshots/midnight.png" });
+  await page.screenshot({ path: "artifacts/qa/midnight.png" });
   await page.setViewportSize({ width: 480, height: 820 });
   await page.getByLabel("切换详情面板", { exact: true }).click();
   await expect(page.locator(".inspector")).toBeVisible();
-  await page.screenshot({ path: "artifacts/screenshots/narrow.png" });
+  await page.screenshot({ path: "artifacts/qa/narrow.png" });
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
